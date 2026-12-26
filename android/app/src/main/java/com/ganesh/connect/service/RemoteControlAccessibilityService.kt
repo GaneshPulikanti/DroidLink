@@ -6,8 +6,11 @@ import android.content.ComponentName
 import android.content.Context
 import android.graphics.Path
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.util.DisplayMetrics
+import android.util.Log
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import com.ganesh.connect.net.ConnectSocketClient
@@ -19,9 +22,12 @@ import com.ganesh.connect.net.ConnectSocketClient
  */
 class RemoteControlAccessibilityService : AccessibilityService() {
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        Log.i(TAG, "RemoteControlAccessibilityService connected")
         notifyTouchStatus(true)
     }
 
@@ -41,40 +47,94 @@ class RemoteControlAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
-    fun performTap(normX: Float, normY: Float): Boolean {
-        val (w, h) = getRealScreenSize()
-        val x = (normX.coerceIn(0f, 1f) * w)
-        val y = (normY.coerceIn(0f, 1f) * h)
-        val path = Path().apply { moveTo(x, y) }
-        val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0L, 55L))
-            .build()
-        return dispatchGesture(gesture, null, null)
-    }
+    fun performTap(normX: Float, normY: Float, onResult: ((Boolean, String?) -> Unit)? = null) {
+        mainHandler.post {
+            val (w, h) = getRealScreenSize()
+            val x = (normX.coerceIn(0f, 1f) * w)
+            val y = (normY.coerceIn(0f, 1f) * h)
+            // Small non-zero segment + 80ms press ensures ColorOS / Android 13 registers every tap
+            val path = Path().apply {
+                moveTo(x, y)
+                lineTo((x + 1f).coerceAtMost(w), (y + 1f).coerceAtMost(h))
+            }
+            val gesture = GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(path, 0L, 80L))
+                .build()
+            val dispatched = dispatchGesture(
+                gesture,
+                object : GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription?) {
+                        Log.d(TAG, "Tap completed at ($x, $y)")
+                        onResult?.invoke(true, null)
+                    }
 
-    fun performSwipe(normX1: Float, normY1: Float, normX2: Float, normY2: Float, durationMs: Long): Boolean {
-        val (w, h) = getRealScreenSize()
-        val x1 = normX1.coerceIn(0f, 1f) * w
-        val y1 = normY1.coerceIn(0f, 1f) * h
-        val x2 = normX2.coerceIn(0f, 1f) * w
-        val y2 = normY2.coerceIn(0f, 1f) * h
-        val path = Path().apply {
-            moveTo(x1, y1)
-            lineTo(x2, y2)
+                    override fun onCancelled(gestureDescription: GestureDescription?) {
+                        Log.w(TAG, "Tap cancelled at ($x, $y)")
+                        onResult?.invoke(false, "Gesture cancelled by system")
+                    }
+                },
+                mainHandler
+            )
+            if (!dispatched) {
+                Log.w(TAG, "dispatchGesture returned false at ($x, $y)")
+                onResult?.invoke(false, "dispatchGesture failed")
+            }
         }
-        val dur = durationMs.coerceIn(80L, 1200L)
-        val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0L, dur))
-            .build()
-        return dispatchGesture(gesture, null, null)
     }
 
-    fun performNavAction(action: String): Boolean {
-        return when (action) {
-            "back" -> performGlobalAction(GLOBAL_ACTION_BACK)
-            "home" -> performGlobalAction(GLOBAL_ACTION_HOME)
-            "recents" -> performGlobalAction(GLOBAL_ACTION_RECENTS)
-            else -> false
+    fun performSwipe(
+        normX1: Float,
+        normY1: Float,
+        normX2: Float,
+        normY2: Float,
+        durationMs: Long,
+        onResult: ((Boolean, String?) -> Unit)? = null
+    ) {
+        mainHandler.post {
+            val (w, h) = getRealScreenSize()
+            val x1 = normX1.coerceIn(0f, 1f) * w
+            val y1 = normY1.coerceIn(0f, 1f) * h
+            val x2 = normX2.coerceIn(0f, 1f) * w
+            val y2 = normY2.coerceIn(0f, 1f) * h
+            val path = Path().apply {
+                moveTo(x1, y1)
+                lineTo(x2, y2)
+            }
+            val dur = durationMs.coerceIn(100L, 1200L)
+            val gesture = GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(path, 0L, dur))
+                .build()
+            val dispatched = dispatchGesture(
+                gesture,
+                object : GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription?) {
+                        Log.d(TAG, "Swipe completed ($x1,$y1)->($x2,$y2)")
+                        onResult?.invoke(true, null)
+                    }
+
+                    override fun onCancelled(gestureDescription: GestureDescription?) {
+                        Log.w(TAG, "Swipe cancelled")
+                        onResult?.invoke(false, "Swipe cancelled by system")
+                    }
+                },
+                mainHandler
+            )
+            if (!dispatched) {
+                onResult?.invoke(false, "dispatchGesture failed")
+            }
+        }
+    }
+
+    fun performNavAction(action: String, onResult: ((Boolean, String?) -> Unit)? = null) {
+        mainHandler.post {
+            val ok = when (action) {
+                "back" -> performGlobalAction(GLOBAL_ACTION_BACK)
+                "home" -> performGlobalAction(GLOBAL_ACTION_HOME)
+                "recents" -> performGlobalAction(GLOBAL_ACTION_RECENTS)
+                else -> false
+            }
+            Log.d(TAG, "Nav action '$action' -> $ok")
+            onResult?.invoke(ok, if (ok) null else "Global action failed: $action")
         }
     }
 
@@ -105,6 +165,8 @@ class RemoteControlAccessibilityService : AccessibilityService() {
     }
 
     companion object {
+        private const val TAG = "DroidLinkTouch"
+
         @Volatile
         var instance: RemoteControlAccessibilityService? = null
             private set

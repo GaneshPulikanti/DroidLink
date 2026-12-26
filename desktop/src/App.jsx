@@ -600,13 +600,25 @@ export default function App() {
   };
 
   const handleMirrorPointerDown = (e) => {
-    if (!mirrorActive || !mirrorTouchEnabled) return;
+    e.preventDefault();
+    if (!mirrorActive || !mirrorTouchEnabled) {
+      if (mirrorActive && !mirrorTouchEnabled) {
+        notify('Enable "Remote Touch Control" in DroidLink SETUP on your phone');
+      }
+      return;
+    }
     const pt = getNormalizedPoint(e);
     if (!pt) return;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if unsupported
+    }
     dragStartRef.current = { ...pt, t: Date.now() };
   };
 
   const handleMirrorPointerUp = (e) => {
+    e.preventDefault();
     const start = dragStartRef.current;
     dragStartRef.current = null;
     if (!start || !mirrorActive || !mirrorTouchEnabled) return;
@@ -616,7 +628,7 @@ export default function App() {
     if (dist < 0.025) {
       sendScreenInput({ action: 'tap', x: end.x, y: end.y });
     } else {
-      const durationMs = Math.max(100, Math.min(900, Date.now() - start.t));
+      const durationMs = Math.max(120, Math.min(900, Date.now() - start.t));
       sendScreenInput({
         action: 'swipe',
         x1: start.x,

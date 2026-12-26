@@ -145,14 +145,26 @@ class ConnectForegroundService : Service() {
                     "reason" to "accessibility_disabled"
                 )
             )
+            ConnectSocketClient.send(
+                "action_ack",
+                mapOf("action" to "screen_input", "success" to false, "error" to "Enable Remote Touch Control on phone")
+            )
             return
         }
         val action = payload.get("action")?.asString ?: return
+        val ack: (Boolean, String?) -> Unit = { ok, err ->
+            if (!ok) {
+                ConnectSocketClient.send(
+                    "action_ack",
+                    mapOf("action" to "screen_$action", "success" to false, "error" to (err ?: "Failed"))
+                )
+            }
+        }
         when (action) {
             "tap" -> {
                 val x = payload.get("x")?.asFloat ?: return
                 val y = payload.get("y")?.asFloat ?: return
-                svc.performTap(x, y)
+                svc.performTap(x, y, ack)
             }
             "swipe" -> {
                 val x1 = payload.get("x1")?.asFloat ?: return
@@ -160,9 +172,9 @@ class ConnectForegroundService : Service() {
                 val x2 = payload.get("x2")?.asFloat ?: return
                 val y2 = payload.get("y2")?.asFloat ?: return
                 val dur = if (payload.has("durationMs")) payload.get("durationMs").asLong else 260L
-                svc.performSwipe(x1, y1, x2, y2, dur)
+                svc.performSwipe(x1, y1, x2, y2, dur, ack)
             }
-            "back", "home", "recents" -> svc.performNavAction(action)
+            "back", "home", "recents" -> svc.performNavAction(action, ack)
         }
     }
 

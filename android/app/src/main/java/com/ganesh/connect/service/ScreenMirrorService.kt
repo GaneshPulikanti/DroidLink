@@ -49,6 +49,8 @@ class ScreenMirrorService : Service() {
     private var currentFps = 0
     private var captureWidth = 0
     private var captureHeight = 0
+    private var reusableFullBitmap: Bitmap? = null
+    private val reusableOut = ByteArrayOutputStream(48 * 1024)
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
@@ -164,27 +166,33 @@ class ScreenMirrorService : Service() {
 
                 val plane = image.planes[0]
                 val buffer = plane.buffer
+                buffer.rewind()
                 val pixelStride = plane.pixelStride
                 val rowStride = plane.rowStride
                 val rowPadding = rowStride - pixelStride * image.width
                 val bitmapWidth = image.width + (rowPadding / pixelStride)
 
-                val fullBitmap = Bitmap.createBitmap(bitmapWidth, image.height, Bitmap.Config.ARGB_8888)
-                fullBitmap.copyPixelsFromBuffer(buffer)
+                val reusable = reusableFullBitmap?.takeIf {
+                    !it.isRecycled && it.width == bitmapWidth && it.height == image.height
+                } ?: Bitmap.createBitmap(bitmapWidth, image.height, Bitmap.Config.ARGB_8888).also {
+                    reusableFullBitmap?.recycle()
+                    reusableFullBitmap = it
+                }
+                reusable.copyPixelsFromBuffer(buffer)
 
-                val cropped = if (bitmapWidth != image.width) {
-                    Bitmap.createBitmap(fullBitmap, 0, 0, image.width, image.height).also {
-                        fullBitmap.recycle()
-                    }
+                val frameBitmap = if (bitmapWidth != image.width) {
+                    Bitmap.createBitmap(reusable, 0, 0, image.width, image.height)
                 } else {
-                    fullBitmap
+                    reusable
                 }
 
-                val out = ByteArrayOutputStream(32 * 1024)
-                cropped.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
-                cropped.recycle()
+                reusableOut.reset()
+                frameBitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, reusableOut)
+                if (frameBitmap !== reusable) {
+                    frameBitmap.recycle()
+                }
 
-                val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                val b64 = Base64.encodeToString(reusableOut.toByteArray(), Base64.NO_WRAP)
                 lastFrameAt = now
 
                 framesSentInWindow++
@@ -280,6 +288,12 @@ class ScreenMirrorService : Service() {
         }
         captureThread = null
         captureHandler = null
+
+        try {
+            reusableFullBitmap?.recycle()
+        } catch (_: Exception) {
+        }
+        reusableFullBitmap = null
     }
 
     private fun sendStatus(active: Boolean, reason: String) {
@@ -346,8 +360,8 @@ class ScreenMirrorService : Service() {
         private const val EXTRA_RESULT_DATA = "result_data"
 
         private const val MAX_SIDE_PX = 720
-        private const val JPEG_QUALITY = 58
-        private const val MIN_FRAME_INTERVAL_MS = 80L // ~12 FPS cap
+        private const val JPEG_QUALITY = 52
+        private const val MIN_FRAME_INTERVAL_MS = 60L // ~16 FPS cap with reused bitmap buffer
         private const val MAX_QUEUE_BYTES = 260_000L
 
         @Volatile
