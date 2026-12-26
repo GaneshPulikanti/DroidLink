@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -71,6 +72,7 @@ import com.ganesh.connect.data.PairingStore
 import com.ganesh.connect.data.Protocol
 import com.ganesh.connect.net.ConnectSocketClient
 import com.ganesh.connect.service.ConnectForegroundService
+import com.ganesh.connect.ui.DroidLinkSplashOverlay
 import com.ganesh.connect.ui.FoxInk
 import com.ganesh.connect.ui.FoxMascot
 import com.ganesh.connect.ui.FoxOrange
@@ -91,13 +93,17 @@ private val SubtleText = Color(0xFF6B607B)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Must run before super.onCreate() so the native peach splash replaces any blank flash
+        installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         WindowInsetsControllerCompat(window, window.decorView).isAppearanceLightStatusBars = true
         WindowInsetsControllerCompat(window, window.decorView).isAppearanceLightNavigationBars = true
         val store = PairingStore(this)
+        val showInitialSplash = savedInstanceState == null
 
         setContent {
+            var showSplash by remember { mutableStateOf(showInitialSplash) }
             MaterialTheme(
                 colorScheme = lightColorScheme(
                     primary = FoxOrange,
@@ -107,20 +113,26 @@ class MainActivity : ComponentActivity() {
                     onSurface = FoxInk
                 )
             ) {
-                ConnectFoxApp(
-                    store = store,
-                    onStartBridge = { ConnectForegroundService.start(this) },
-                    onStopBridge = { ConnectForegroundService.stop(this) },
-                    onOpenNotifAccess = {
-                        startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                    },
-                    onIgnoreBattery = {
-                        val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                            data = Uri.parse("package:$packageName")
+                Box(modifier = Modifier.fillMaxSize()) {
+                    ConnectFoxApp(
+                        store = store,
+                        onStartBridge = { ConnectForegroundService.start(this@MainActivity) },
+                        onStopBridge = { ConnectForegroundService.stop(this@MainActivity) },
+                        onOpenNotifAccess = {
+                            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                        },
+                        onIgnoreBattery = {
+                            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                                data = Uri.parse("package:$packageName")
+                            }
+                            startActivity(intent)
                         }
-                        startActivity(intent)
-                    }
-                )
+                    )
+                    DroidLinkSplashOverlay(
+                        visible = showSplash,
+                        onFinished = { showSplash = false }
+                    )
+                }
             }
         }
     }

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Native Android 12+ SplashScreen attributes for instant cold-start branding -->
+    <style name="Theme.DroidLink.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash_peach</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_fox_logo</item>
+        <item name="windowSplashScreenAnimationDuration">250</item>
+        <item name="postSplashScreenTheme">@style/Theme.DroidLink</item>
+        <item name="android:windowSplashScreenBackground">@color/splash_peach</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_fox_logo</item>
+        <item name="android:windowSplashScreenAnimationDuration">250</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+</resources>

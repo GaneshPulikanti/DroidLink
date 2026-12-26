@@ -1,19 +1,27 @@
 package com.ganesh.connect.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.EaseInOutSine
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -36,10 +44,13 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ganesh.connect.R
 
 val PastelCream = Color(0xFFFFFCF6)
 val FoxInk = Color(0xFF2F2836)
@@ -144,6 +155,155 @@ fun FoxMascot(
                     Modifier
                 }
             )
+    ) {
+        AnimatedContent(
+            targetState = connected,
+            transitionSpec = {
+                (fadeIn(tween(380, easing = FastOutSlowInEasing)) +
+                    scaleIn(
+                        initialScale = 0.86f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessLow
+                        )
+                    )) togetherWith
+                    (fadeOut(tween(260)) + scaleOut(targetScale = 0.90f, animationSpec = tween(260)))
+            },
+            label = "fox_state"
+        ) { isConnected ->
+            if (!isConnected) {
+                IconFoxWaiting(isConnecting = isConnecting, bob = bob)
+            } else {
+                HappyConnectedFox(bob = bob, tailWag = tailWag)
+            }
+        }
+    }
+}
+
+/**
+ * Displays the user's icon fox artwork with its original cool expression
+ * gently animated (float, head tilt, breathing, and pulse when connecting)
+ * until the phone connects to the Mac.
+ */
+@Composable
+private fun IconFoxWaiting(
+    isConnecting: Boolean,
+    bob: Float
+) {
+    val transition = rememberInfiniteTransition(label = "icon_fox")
+    val sway by transition.animateFloat(
+        initialValue = -2.4f,
+        targetValue = 2.4f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(if (isConnecting) 1200 else 2600, easing = EaseInOutSine),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "sway"
+    )
+    val breathe by transition.animateFloat(
+        initialValue = 0.975f,
+        targetValue = 1.03f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(if (isConnecting) 950 else 2100, easing = EaseInOutSine),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "breathe"
+    )
+    val pulse by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1300, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "pulse"
+    )
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier.size(width = 260.dp, height = 215.dp)
+    ) {
+        // Dreamy pastel clouds, connecting radar ring, and grounded shadow
+        Canvas(modifier = Modifier.size(width = 260.dp, height = 215.dp)) {
+            val w = size.width
+            val h = size.height
+            val cx = w / 2f
+            val cy = h * 0.45f
+            val baseY = h * 0.91f
+            val scale = w / 260f
+
+            // Soft clouds matching the pastel backdrop
+            drawOval(
+                color = Color.White.copy(alpha = 0.25f),
+                topLeft = Offset(cx - 108f * scale, h * 0.24f),
+                size = Size(92f * scale, 52f * scale)
+            )
+            drawOval(
+                color = Color.White.copy(alpha = 0.22f),
+                topLeft = Offset(cx - 58f * scale, h * 0.14f),
+                size = Size(118f * scale, 70f * scale)
+            )
+            drawOval(
+                color = Color.White.copy(alpha = 0.20f),
+                topLeft = Offset(cx + 22f * scale, h * 0.30f),
+                size = Size(94f * scale, 50f * scale)
+            )
+
+            // Expanding warm-orange radar ring while linking to Mac
+            if (isConnecting) {
+                val ringRadius = (74f + pulse * 36f) * scale
+                drawCircle(
+                    color = FoxOrange.copy(alpha = (1f - pulse) * 0.55f),
+                    radius = ringRadius,
+                    center = Offset(cx, cy),
+                    style = Stroke(width = 4f * scale)
+                )
+            } else {
+                // Soft ambient halo ring behind the icon fox
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.22f + (breathe - 0.975f) * 2.2f),
+                    radius = 88f * scale * breathe,
+                    center = Offset(cx, cy)
+                )
+            }
+
+            // Ground shadow oval reacts subtly to the fox floating up/down
+            val shadowScale = 1f - (bob * 0.015f)
+            val shadowW = 136f * scale * shadowScale
+            drawOval(
+                color = Color(0xFFB79CE6).copy(alpha = 0.52f),
+                topLeft = Offset(cx - shadowW / 2f, baseY - 12f * scale),
+                size = Size(shadowW, 21f * scale)
+            )
+        }
+
+        // Animated circular icon fox image preserving its original expression
+        Image(
+            painter = painterResource(id = R.drawable.splash_fox_badge),
+            contentDescription = "DroidLink fox",
+            modifier = Modifier
+                .offset(y = (-9).dp)
+                .size(164.dp)
+                .graphicsLayer {
+                    translationY = bob * 1.9f * density
+                    rotationZ = sway
+                    scaleX = breathe
+                    scaleY = breathe
+                }
+        )
+    }
+}
+
+@Composable
+private fun HappyConnectedFox(
+    bob: Float,
+    tailWag: Float
+) {
+    val connected = true
+    val isConnecting = false
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier.size(width = 260.dp, height = 215.dp)
     ) {
         Canvas(modifier = Modifier.size(width = 260.dp, height = 215.dp)) {
             val w = size.width

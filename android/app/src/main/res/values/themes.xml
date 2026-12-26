@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Main app theme after splash exits; keeps warm peach windowBackground to prevent white flashes -->
+    <style name="Theme.DroidLink" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/splash_peach</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+
+    <!-- Official AndroidX SplashScreen theme (works from Android 8.0 through Android 15+) -->
+    <style name="Theme.DroidLink.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash_peach</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_fox_logo</item>
+        <item name="windowSplashScreenAnimationDuration">250</item>
+        <item name="postSplashScreenTheme">@style/Theme.DroidLink</item>
+    </style>
+</resources>
