@@ -1,13 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import {
   Copy,
+  Minus,
   Music,
   Pause,
   Play,
-  SkipBack,
-  SkipForward,
-  Volume1,
-  Volume2,
+  Plus,
+  Rewind,
+  FastForward,
+  Check,
 } from 'lucide-react';
 
 function formatDuration(ms) {
@@ -19,9 +20,9 @@ function formatDuration(ms) {
 }
 
 /**
- * Modern Apple Music / macOS frosted-glass Now Playing card
- * with static album art, soft ambient cover-art glow, interactive
- * scrubber bar, and sleek DroidLink pastel-fox palette.
+ * Layered minimalist Now Playing widget matching the user's attached reference:
+ *   [ slim left icon rail ] [ oversized static square cover ] [ clean scrubber + transport card ]
+ * Themed in DroidLink's warm cream, espresso plum & fox-orange palette.
  */
 export default function MusicPlayerCard({
   media,
@@ -31,6 +32,7 @@ export default function MusicPlayerCard({
   style,
 }) {
   const [livePosMs, setLivePosMs] = useState(media.positionMs || 0);
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     setLivePosMs(media.positionMs || 0);
@@ -51,8 +53,11 @@ export default function MusicPlayerCard({
 
   const duration = media.durationMs || 0;
   const pct = duration > 0 ? Math.max(0, Math.min(100, (livePosMs / duration) * 100)) : 0;
+  const remainingMs = duration > 0 ? Math.max(0, duration - livePosMs) : 0;
   const coverSrc = media.coverArt ? `data:image/jpeg;base64,${media.coverArt}` : null;
-  const subtitle = [media.artist, media.album].filter(Boolean).join(' · ') || 'Phone Audio';
+  const secondaryLine =
+    [media.artist, media.album].filter(Boolean).join(' · ') ||
+    [media.appName, deviceName].filter(Boolean).join(' · ');
 
   const handleSeek = (e) => {
     if (!duration) return;
@@ -64,126 +69,107 @@ export default function MusicPlayerCard({
     onControl?.('seek', targetMs);
   };
 
+  const handleCopy = () => {
+    const label = [media.title, media.artist].filter(Boolean).join(' — ');
+    if (!label) return;
+    onCopyInfo?.(label);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1600);
+  };
+
   return (
-    <div className="np-card" style={style}>
-      {/* Soft blurred ambient glow derived from the real album cover */}
-      {coverSrc && (
-        <img
-          src={coverSrc}
-          alt=""
-          aria-hidden="true"
-          className="np-ambient-bg"
-        />
-      )}
-      <div className="np-glass-wash" aria-hidden="true" />
+    <div className="lp-wrap" style={style}>
+      {/* Slim Left Action Rail */}
+      <div className="lp-rail">
+        <button
+          className="lp-rail-btn"
+          title="Copy song info"
+          onClick={handleCopy}
+        >
+          {copied ? <Check size={16} /> : <Music size={16} />}
+        </button>
+        <button
+          className="lp-rail-btn"
+          title="Volume up"
+          onClick={() => onControl?.('vol_up')}
+        >
+          <Plus size={17} />
+        </button>
+        <button
+          className="lp-rail-btn"
+          title="Volume down"
+          onClick={() => onControl?.('vol_down')}
+        >
+          <Minus size={17} />
+        </button>
+      </div>
 
-      <div className="np-inner">
-        {/* Static Rounded-Square Album Cover */}
-        <div className="np-art-wrap">
-          {coverSrc ? (
-            <img
-              src={coverSrc}
-              alt={media.title || 'Album cover'}
-              className="np-art-img"
-            />
-          ) : (
-            <div className="np-art-fallback">
-              <Music size={30} />
-            </div>
-          )}
-          <div className={`np-eq-pill ${media.isPlaying ? 'playing' : ''}`} aria-hidden="true">
-            <span />
-            <span />
-            <span />
+      {/* Oversized Static Square Album Cover */}
+      <div className="lp-cover">
+        {coverSrc ? (
+          <img
+            src={coverSrc}
+            alt={media.title || 'Album cover'}
+            className="lp-cover-img"
+          />
+        ) : (
+          <div className="lp-cover-fallback">
+            <Music size={38} />
           </div>
-        </div>
+        )}
+      </div>
 
-        {/* Track Meta + Hairline Scrubber */}
-        <div className="np-info">
-          <div className="np-meta-top">
-            <span className="np-source-chip">
-              {media.appName || 'Audio'} · {deviceName}
-            </span>
-            <button
-              className="np-copy-btn"
-              title="Copy song info"
-              onClick={() =>
-                onCopyInfo?.([media.title, media.artist].filter(Boolean).join(' — '))
-              }
-            >
-              <Copy size={12} />
-            </button>
-          </div>
-
-          <div className="np-title" title={media.title}>
+      {/* Right Clean Horizontal Control Panel */}
+      <div className="lp-panel">
+        <div className="lp-header">
+          <div className="lp-title" title={media.title}>
             {media.title || 'Playing media'}
           </div>
-          <div className="np-subtitle" title={subtitle}>
-            {subtitle}
-          </div>
-
-          <div className="np-scrubber-row">
-            <span className="np-time">{formatDuration(livePosMs)}</span>
-            <div
-              className="np-track"
-              onClick={handleSeek}
-              title={duration > 0 ? 'Click to seek' : undefined}
-            >
-              <div className="np-track-fill" style={{ width: `${pct}%` }} />
-              {duration > 0 && (
-                <span className="np-track-thumb" style={{ left: `${pct}%` }} />
-              )}
-            </div>
-            <span className="np-time">{duration > 0 ? formatDuration(duration) : '--:--'}</span>
+          <div className="lp-sub" title={secondaryLine}>
+            {secondaryLine}
           </div>
         </div>
 
-        {/* Transport & Volume Cluster */}
-        <div className="np-controls">
-          <div className="np-transport">
-            <button
-              className="np-ghost-btn"
-              title="Previous"
-              onClick={() => onControl?.('prev')}
-            >
-              <SkipBack size={18} />
-            </button>
-            <button
-              className="np-play-btn"
-              title={media.isPlaying ? 'Pause' : 'Play'}
-              onClick={() => onControl?.('play_pause')}
-            >
-              {media.isPlaying ? (
-                <Pause size={20} fill="currentColor" />
-              ) : (
-                <Play size={20} fill="currentColor" style={{ marginLeft: 2 }} />
-              )}
-            </button>
-            <button
-              className="np-ghost-btn"
-              title="Next"
-              onClick={() => onControl?.('next')}
-            >
-              <SkipForward size={18} />
-            </button>
+        <div className="lp-progress">
+          <div
+            className="lp-bar"
+            onClick={handleSeek}
+            title={duration > 0 ? 'Click to seek' : undefined}
+          >
+            <div className="lp-bar-fill" style={{ width: `${pct}%` }} />
           </div>
+          <div className="lp-times">
+            <span>{formatDuration(livePosMs)}</span>
+            <span>{duration > 0 ? formatDuration(remainingMs) : '0:00'}</span>
+          </div>
+        </div>
 
-          <div className="np-vol-row">
-            <button
-              className="np-vol-btn"
-              title="Volume down"
-              onClick={() => onControl?.('vol_down')}
-            >
-              <Volume1 size={14} />
-            </button>
-            <button
-              className="np-vol-btn"
-              title="Volume up"
-              onClick={() => onControl?.('vol_up')}
-            >
-              <Volume2 size={14} />
-            </button>
-          </div>
+        <div className="lp-controls">
+          <button
+            className="lp-skip-btn"
+            title="Previous track"
+            onClick={() => onControl?.('prev')}
+          >
+            <Rewind size={17} fill="currentColor" />
+          </button>
+          <button
+            className="lp-play-btn"
+            title={media.isPlaying ? 'Pause' : 'Play'}
+            onClick={() => onControl?.('play_pause')}
+          >
+            {media.isPlaying ? (
+              <Pause size={18} fill="currentColor" />
+            ) : (
+              <Play size={18} fill="currentColor" style={{ marginLeft: 2 }} />
+            )}
+          </button>
+          <button
+            className="lp-skip-btn"
+            title="Next track"
+            onClick={() => onControl?.('next')}
+          >
+            <FastForward size={17} fill="currentColor" />
+          </button>
         </div>
       </div>
     </div>
