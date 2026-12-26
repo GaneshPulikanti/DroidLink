@@ -1,0 +1,399 @@
+package com.ganesh.connect.service
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.telecom.PhoneAccountHandle
+import android.telecom.TelecomManager
+import android.telephony.PhoneStateListener
+import android.telephony.SmsManager
+import android.telephony.SubscriptionManager
+import android.telephony.TelephonyCallback
+import android.telephony.TelephonyManager
+import androidx.core.app.NotificationCompat
+import com.ganesh.connect.data.PairingStore
+import com.ganesh.connect.net.ConnectSocketClient
+import com.google.gson.JsonObject
+
+class ConnectForegroundService : Service() {
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var batteryTicker: Runnable? = null
+    private var telephonyManager: TelephonyManager? = null
+    private var callCallback: TelephonyCallback? = null
+    private var phoneStateReceiver: BroadcastReceiver? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        createChannel()
+        startForeground(101, buildNotification("Starting DroidLink bridge..."))
+
+        ConnectSocketClient.onCommand = { type, payload ->
+            handleDesktopCommand(type, payload)
+        }
+
+        ConnectSocketClient.onStatusChanged = { _, text ->
+            val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(101, buildNotification(text))
+        }
+
+        registerCallStateObserver()
+        startBatterySync()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val store = PairingStore(this)
+        val config = store.load()
+        if (config != null) {
+            ConnectSocketClient.connect(config)
+        }
+        return START_STICKY
+    }
+
+    private fun handleDesktopCommand(type: String, payload: JsonObject) {
+        when (type) {
+            "request_sync" -> sendFullSync()
+            "send_sms" -> sendSms(
+                requestId = payload.get("requestId")?.asString ?: "",
+                address = payload.get("address")?.asString ?: "",
+                body = payload.get("body")?.asString ?: ""
+            )
+            "place_call" -> placeSimCall(
+                number = payload.get("number")?.asString ?: "",
+                simSlot = if (payload.has("simSlot") && !payload.get("simSlot").isJsonNull) payload.get("simSlot").asInt else null,
+                subscriptionId = if (payload.has("subscriptionId") && !payload.get("subscriptionId").isJsonNull) payload.get("subscriptionId").asInt else null
+            )
+            "call_action" -> handleCallAction(payload.get("action")?.asString ?: "")
+            "call_audio" -> setCallAudioRoute(payload.get("route")?.asString ?: "")
+            "dismiss_notification" -> {
+                val key = payload.get("key")?.asString ?: return
+                ConnectNotificationListener.instance?.dismissRemote(key)
+            }
+        }
+    }
+
+    private fun sendFullSync() {
+        Thread {
+            val status = PhoneDataHelper.getBatteryStatus(this)
+            ConnectSocketClient.send("device_status", status)
+            ConnectSocketClient.send("sim_list", mapOf("sims" to PhoneDataHelper.getActiveSims(this)))
+            ConnectSocketClient.send("sms_list", mapOf("messages" to PhoneDataHelper.readRecentSms(this)))
+            ConnectSocketClient.send("call_log", mapOf("calls" to PhoneDataHelper.readRecentCalls(this)))
+            ConnectNotificationListener.instance?.pushActiveNotifications()
+        }.start()
+    }
+
+    private fun sendSms(requestId: String, address: String, body: String) {
+        try {
+            val smsManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                getSystemService(SmsManager::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                SmsManager.getDefault()
+            }
+            val parts = smsManager.divideMessage(body)
+            smsManager.sendMultipartTextMessage(address, null, parts, null, null)
+            ConnectSocketClient.send("sms_sent_ack", mapOf("requestId" to requestId, "success" to true))
+        } catch (e: Exception) {
+            ConnectSocketClient.send(
+                "sms_sent_ack",
+                mapOf("requestId" to requestId, "success" to false, "error" to (e.message ?: "Failed"))
+            )
+        }
+    }
+
+    @Suppress("MissingPermission")
+    private fun findPhoneAccountForSim(tm: TelecomManager, simSlot: Int?, subscriptionId: Int?): PhoneAccountHandle? {
+        if (simSlot == null && subscriptionId == null) return null
+        val handles = try { tm.callCapablePhoneAccounts } catch (_: Exception) { return null }
+        if (handles.isEmpty()) return null
+
+        // 1. Direct match via subscriptionId or ICCID embedded in PhoneAccountHandle.id
+        if (subscriptionId != null) {
+            val subIdStr = subscriptionId.toString()
+            val bySubId = handles.firstOrNull { it.id == subIdStr || it.id.contains(subIdStr) }
+            if (bySubId != null) return bySubId
+
+            // Match using SubscriptionInfo.iccId (common on Oppo ColorOS / Qualcomm / MediaTek)
+            val iccId = try {
+                val sm = getSystemService(SubscriptionManager::class.java)
+                sm?.activeSubscriptionInfoList?.firstOrNull { it.subscriptionId == subscriptionId }?.iccId
+            } catch (_: Exception) { null }
+            if (!iccId.isNullOrBlank()) {
+                val byIcc = handles.firstOrNull { it.id.equals(iccId, ignoreCase = true) || it.id.contains(iccId, ignoreCase = true) }
+                if (byIcc != null) return byIcc
+            }
+        }
+
+        // 2. Fallback: match by slot index ordering
+        if (simSlot != null && simSlot in handles.indices) {
+            return handles[simSlot]
+        }
+        return null
+    }
+
+    @Suppress("MissingPermission")
+    private fun placeSimCall(number: String, simSlot: Int? = null, subscriptionId: Int? = null) {
+        if (number.isBlank()) return
+        val uri = Uri.parse("tel:${Uri.encode(number)}")
+        lastCallerNumber = number
+        lastCallerName = PhoneDataHelper.lookupContactName(this, number)
+        try {
+            // TelecomManager.placeCall works directly from a background Service on Android 10+ / ColorOS
+            // and honors EXTRA_PHONE_ACCOUNT_HANDLE for Dual-SIM selection.
+            val tm = getSystemService(TELECOM_SERVICE) as TelecomManager
+            val extras = Bundle()
+            val handle = findPhoneAccountForSim(tm, simSlot, subscriptionId)
+            if (handle != null) {
+                extras.putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, handle)
+            }
+            tm.placeCall(uri, extras)
+            currentCallState = "offhook"
+            ConnectSocketClient.send(
+                "call_state",
+                mapOf(
+                    "state" to "offhook",
+                    "number" to number,
+                    "contactName" to (lastCallerName ?: "")
+                )
+            )
+            ConnectSocketClient.send("action_ack", mapOf("action" to "place_call", "success" to true))
+        } catch (e: Exception) {
+            try {
+                val callIntent = Intent(Intent.ACTION_CALL, uri).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    if (simSlot != null) {
+                        putExtra("com.android.phone.extra.slot", simSlot)
+                        putExtra("simSlot", simSlot)
+                    }
+                }
+                startActivity(callIntent)
+                ConnectSocketClient.send("action_ack", mapOf("action" to "place_call", "success" to true))
+            } catch (err: Exception) {
+                ConnectSocketClient.send(
+                    "action_ack",
+                    mapOf("action" to "place_call", "success" to false, "error" to (err.message ?: e.message ?: "Call permission missing"))
+                )
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun setCallAudioRoute(route: String) {
+        try {
+            // On Android 12/13+, Google Dialer (not our app) owns MODE_IN_CALL.
+            // Firing Dialer's own CATEGORY_CALL notification action executes inside Dialer's UID
+            // and switches the real Telecom audio route (Speaker / Mute / Bluetooth).
+            val listener = ConnectNotificationListener.instance
+            if (listener != null) {
+                val (ok, err) = listener.triggerCallAudioAction(route)
+                if (ok) {
+                    when (route) {
+                        "mute" -> ConnectSocketClient.send("call_audio_state", mapOf("muted" to true))
+                        "unmute" -> ConnectSocketClient.send("call_audio_state", mapOf("muted" to false))
+                        else -> ConnectSocketClient.send("call_audio_state", mapOf("route" to route))
+                    }
+                    ConnectSocketClient.send("action_ack", mapOf("action" to "call_audio", "success" to true))
+                    return
+                }
+                // Surface the exact Dialer buttons available for honest debugging/feedback
+                if (route == "mute" || route == "unmute") {
+                    val am = getSystemService(AUDIO_SERVICE) as AudioManager
+                    am.isMicrophoneMute = (route == "mute")
+                    ConnectSocketClient.send("call_audio_state", mapOf("muted" to (route == "mute")))
+                    ConnectSocketClient.send("action_ack", mapOf("action" to "call_audio", "success" to true))
+                    return
+                }
+                ConnectSocketClient.send(
+                    "action_ack",
+                    mapOf("action" to "call_audio", "success" to false, "error" to (err ?: "Android 13 restricts call audio routing to Google Dialer"))
+                )
+                return
+            }
+
+            ConnectSocketClient.send(
+                "action_ack",
+                mapOf("action" to "call_audio", "success" to false, "error" to "Notification Access is required to trigger Dialer audio controls")
+            )
+        } catch (e: Exception) {
+            ConnectSocketClient.send(
+                "action_ack",
+                mapOf("action" to "call_audio", "success" to false, "error" to (e.message ?: "Audio route change failed"))
+            )
+        }
+    }
+
+    @Suppress("MissingPermission")
+    private fun handleCallAction(action: String) {
+        try {
+            val tm = getSystemService(TELECOM_SERVICE) as TelecomManager
+            when (action) {
+                "answer" -> tm.acceptRingingCall()
+                "reject", "hangup" -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        tm.endCall()
+                    }
+                }
+            }
+            ConnectSocketClient.send("action_ack", mapOf("action" to action, "success" to true))
+        } catch (e: Exception) {
+            ConnectSocketClient.send(
+                "action_ack",
+                mapOf("action" to action, "success" to false, "error" to (e.message ?: "Call action failed"))
+            )
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun registerCallStateObserver() {
+        telephonyManager = getSystemService(TELEPHONY_SERVICE) as TelephonyManager
+        try {
+            // BroadcastReceiver still receives EXTRA_INCOMING_NUMBER when READ_CALL_LOG is granted
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    if (intent.action != TelephonyManager.ACTION_PHONE_STATE_CHANGED) return
+                    val stateStr = intent.getStringExtra(TelephonyManager.EXTRA_STATE)
+                    val incoming = intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER)
+                    if (!incoming.isNullOrBlank()) {
+                        lastCallerNumber = incoming
+                        lastCallerName = PhoneDataHelper.lookupContactName(context, incoming) ?: lastCallerName
+                    }
+                    val stateInt = when (stateStr) {
+                        TelephonyManager.EXTRA_STATE_RINGING -> TelephonyManager.CALL_STATE_RINGING
+                        TelephonyManager.EXTRA_STATE_OFFHOOK -> TelephonyManager.CALL_STATE_OFFHOOK
+                        else -> TelephonyManager.CALL_STATE_IDLE
+                    }
+                    emitCallState(stateInt, lastCallerNumber)
+                }
+            }
+            phoneStateReceiver = receiver
+            registerReceiver(receiver, IntentFilter(TelephonyManager.ACTION_PHONE_STATE_CHANGED))
+        } catch (_: SecurityException) {
+            // READ_PHONE_STATE not granted yet
+        }
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val cb = object : TelephonyCallback(), TelephonyCallback.CallStateListener {
+                    override fun onCallStateChanged(state: Int) {
+                        emitCallState(state, lastCallerNumber)
+                    }
+                }
+                callCallback = cb
+                telephonyManager?.registerTelephonyCallback(mainExecutor, cb)
+            }
+        } catch (_: SecurityException) {
+            // READ_PHONE_STATE not granted yet
+        }
+    }
+
+    private fun emitCallState(state: Int, number: String?) {
+        val stateName = when (state) {
+            TelephonyManager.CALL_STATE_RINGING -> "ringing"
+            TelephonyManager.CALL_STATE_OFFHOOK -> "offhook"
+            else -> {
+                lastCallerNumber = null
+                lastCallerName = null
+                try {
+                    val am = getSystemService(AUDIO_SERVICE) as AudioManager
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        am.clearCommunicationDevice()
+                    }
+                } catch (_: Exception) {}
+                "idle"
+            }
+        }
+        currentCallState = stateName
+        val num = number?.takeIf { it.isNotBlank() }.orEmpty()
+        val contact = if (num.isNotBlank()) {
+            PhoneDataHelper.lookupContactName(this, num) ?: lastCallerName.orEmpty()
+        } else {
+            lastCallerName.orEmpty()
+        }
+        if (stateName == "ringing" && contact.isNotBlank()) {
+            lastCallerName = contact
+        }
+        ConnectSocketClient.send(
+            "call_state",
+            mapOf(
+                "state" to stateName,
+                "number" to num,
+                "contactName" to contact
+            )
+        )
+    }
+
+    private fun startBatterySync() {
+        val runnable = object : Runnable {
+            override fun run() {
+                if (ConnectSocketClient.isConnected) {
+                    ConnectSocketClient.send("device_status", PhoneDataHelper.getBatteryStatus(this@ConnectForegroundService))
+                }
+                handler.postDelayed(this, 60_000)
+            }
+        }
+        batteryTicker = runnable
+        handler.postDelayed(runnable, 5_000)
+    }
+
+    private fun createChannel() {
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        val channel = NotificationChannel(
+            "connect_bridge",
+            "DroidLink Live Bridge",
+            NotificationManager.IMPORTANCE_LOW
+        )
+        nm.createNotificationChannel(channel)
+    }
+
+    private fun buildNotification(text: String): Notification {
+        return NotificationCompat.Builder(this, "connect_bridge")
+            .setContentTitle("DroidLink")
+            .setContentText(text)
+            .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+            .setOngoing(true)
+            .build()
+    }
+
+    override fun onDestroy() {
+        batteryTicker?.let { handler.removeCallbacks(it) }
+        phoneStateReceiver?.let {
+            try { unregisterReceiver(it) } catch (_: Exception) {}
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            callCallback?.let { telephonyManager?.unregisterTelephonyCallback(it) }
+        }
+        ConnectSocketClient.disconnect()
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    companion object {
+        @Volatile var currentCallState: String = "idle"
+        @Volatile var lastCallerNumber: String? = null
+        @Volatile var lastCallerName: String? = null
+
+        fun start(context: Context) {
+            val intent = Intent(context, ConnectForegroundService::class.java)
+            context.startForegroundService(intent)
+        }
+
+        fun stop(context: Context) {
+            context.stopService(Intent(context, ConnectForegroundService::class.java))
+        }
+    }
+}

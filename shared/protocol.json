@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "defaultPort": 8765,
+  "events": {
+    "phoneToDesktop": [
+      "auth",
+      "device_status",
+      "sms_list",
+      "sms_received",
+      "notification_posted",
+      "notification_removed",
+      "call_state",
+      "call_log",
+      "sms_sent_ack",
+      "action_ack",
+      "pong"
+    ],
+    "desktopToPhone": [
+      "auth_ok",
+      "auth_error",
+      "request_sync",
+      "send_sms",
+      "place_call",
+      "call_action",
+      "dismiss_notification",
+      "ping"
+    ]
+  }
+}

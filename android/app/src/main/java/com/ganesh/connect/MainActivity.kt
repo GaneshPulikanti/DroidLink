@@ -1,0 +1,692 @@
+package com.ganesh.connect
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.ganesh.connect.data.PairingConfig
+import com.ganesh.connect.data.PairingStore
+import com.ganesh.connect.data.Protocol
+import com.ganesh.connect.net.ConnectSocketClient
+import com.ganesh.connect.service.ConnectForegroundService
+import com.ganesh.connect.ui.FoxInk
+import com.ganesh.connect.ui.FoxMascot
+import com.ganesh.connect.ui.FoxOrange
+import com.ganesh.connect.ui.FoxSpeechBubble
+import com.ganesh.connect.ui.PastelCream
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
+
+private val LavenderTop = Color(0xFFCBB6F8)
+private val LavenderMid = Color(0xFFE7D6F9)
+private val PeachLow = Color(0xFFFCE0C8)
+private val PeachBottom = Color(0xFFF8D1B5)
+private val SoftGreenCheck = Color(0xFFA7D7B8)
+private val HollowLavender = Color(0xFFCBC0E8)
+private val NavActiveBg = Color(0xFF564B68)
+private val NavInactive = Color(0xFFD9CEE8)
+private val SubtleText = Color(0xFF6B607B)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        WindowInsetsControllerCompat(window, window.decorView).isAppearanceLightStatusBars = true
+        WindowInsetsControllerCompat(window, window.decorView).isAppearanceLightNavigationBars = true
+        val store = PairingStore(this)
+
+        setContent {
+            MaterialTheme(
+                colorScheme = lightColorScheme(
+                    primary = FoxOrange,
+                    onPrimary = Color.White,
+                    background = PeachLow,
+                    surface = PastelCream,
+                    onSurface = FoxInk
+                )
+            ) {
+                ConnectFoxApp(
+                    store = store,
+                    onStartBridge = { ConnectForegroundService.start(this) },
+                    onStopBridge = { ConnectForegroundService.stop(this) },
+                    onOpenNotifAccess = {
+                        startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                    },
+                    onIgnoreBattery = {
+                        val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                            data = Uri.parse("package:$packageName")
+                        }
+                        startActivity(intent)
+                    }
+                )
+            }
+        }
+    }
+}
+
+private fun isNotifListenerEnabled(context: Context): Boolean {
+    val flat = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners") ?: return false
+    return flat.contains(context.packageName)
+}
+
+private fun isBatteryUnrestricted(context: Context): Boolean {
+    val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+    return pm.isIgnoringBatteryOptimizations(context.packageName)
+}
+
+private fun areCorePermissionsGranted(context: Context): Boolean {
+    val required = listOf(
+        Manifest.permission.READ_SMS,
+        Manifest.permission.RECEIVE_SMS,
+        Manifest.permission.SEND_SMS,
+        Manifest.permission.READ_PHONE_STATE,
+        Manifest.permission.READ_CALL_LOG,
+        Manifest.permission.CALL_PHONE,
+        Manifest.permission.CAMERA
+    )
+    return required.all {
+        ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+    }
+}
+
+@Composable
+private fun ConnectFoxApp(
+    store: PairingStore,
+    onStartBridge: () -> Unit,
+    onStopBridge: () -> Unit,
+    onOpenNotifAccess: () -> Unit,
+    onIgnoreBattery: () -> Unit
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    val saved = remember { store.load() }
+    var host by remember { mutableStateOf(saved?.host ?: "") }
+    var port by remember { mutableStateOf(saved?.port?.toString() ?: "8765") }
+    var token by remember { mutableStateOf(saved?.token ?: "") }
+    var desktopName by remember { mutableStateOf(saved?.name ?: "Mac") }
+
+    var status by remember { mutableStateOf(ConnectSocketClient.statusText) }
+    var connected by remember { mutableStateOf(ConnectSocketClient.isConnected) }
+    var activeTab by remember { mutableIntStateOf(0) } // 0 = Home (Fox + Scan), 1 = Setup, 2 = Manual
+    var feedback by remember { mutableStateOf("") }
+
+    var corePermsOk by remember { mutableStateOf(areCorePermissionsGranted(context)) }
+    var notifAccessOk by remember { mutableStateOf(isNotifListenerEnabled(context)) }
+    var batteryOk by remember { mutableStateOf(isBatteryUnrestricted(context)) }
+
+    // Refresh live checkmarks whenever the user returns from Settings
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                corePermsOk = areCorePermissionsGranted(context)
+                notifAccessOk = isNotifListenerEnabled(context)
+                batteryOk = isBatteryUnrestricted(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(Unit) {
+        ConnectSocketClient.onStatusChanged = { isConn, txt ->
+            connected = isConn
+            status = txt
+        }
+    }
+
+    val permissionsToRequest = remember {
+        buildList {
+            add(Manifest.permission.READ_SMS)
+            add(Manifest.permission.RECEIVE_SMS)
+            add(Manifest.permission.SEND_SMS)
+            add(Manifest.permission.READ_CONTACTS)
+            add(Manifest.permission.READ_PHONE_STATE)
+            add(Manifest.permission.READ_CALL_LOG)
+            add(Manifest.permission.CALL_PHONE)
+            add(Manifest.permission.ANSWER_PHONE_CALLS)
+            add(Manifest.permission.CAMERA)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }.toTypedArray()
+    }
+
+    val permLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        corePermsOk = areCorePermissionsGranted(context)
+        val denied = results.count { !it.value }
+        feedback = if (denied == 0) "All permissions granted!" else "$denied permission(s) still needed."
+    }
+
+    val qrLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
+        val raw = result.contents ?: return@rememberLauncherForActivityResult
+        try {
+            val cfg = Protocol.gson.fromJson(raw, PairingConfig::class.java)
+            if (cfg.host.isNotBlank() && cfg.token.isNotBlank()) {
+                host = cfg.host
+                port = cfg.port.toString()
+                token = cfg.token
+                desktopName = cfg.name
+                store.save(cfg)
+                onStartBridge()
+                feedback = "Linking to ${cfg.name}!"
+            } else {
+                feedback = "That QR code isn't a DroidLink pairing code."
+            }
+        } catch (_: Exception) {
+            feedback = "Could not read that QR code."
+        }
+    }
+
+    val openQrScanner = {
+        qrLauncher.launch(
+            ScanOptions()
+                .setCaptureActivity(PortraitScanActivity::class.java)
+                .setOrientationLocked(true)
+                .setPrompt("Scan the QR code in DroidLink on your Mac")
+                .setBeepEnabled(false)
+        )
+    }
+
+    val isConnecting = !connected && status.startsWith("Connecting", ignoreCase = true)
+    val bubbleText = when {
+        connected -> "Connected to $desktopName!"
+        isConnecting -> "Linking to your Mac…"
+        else -> "Scan to connect!"
+    }
+
+    val gradient = Brush.verticalGradient(
+        colors = listOf(LavenderTop, LavenderMid, PeachLow, PeachBottom)
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(gradient)
+            .statusBarsPadding()
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Scrollable main content
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 22.dp, vertical = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                if (activeTab == 0) {
+                    Spacer(modifier = Modifier.height(2.dp))
+
+                    // Speech bubble + cute animated Fox mascot (matches reference!)
+                    FoxSpeechBubble(
+                        text = bubbleText,
+                        onClick = openQrScanner
+                    )
+                    FoxMascot(
+                        connected = connected,
+                        isConnecting = isConnecting,
+                        onClick = openQrScanner
+                    )
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    // Cozy Scan CTA button
+                    Button(
+                        onClick = openQrScanner,
+                        shape = RoundedCornerShape(20.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = FoxOrange,
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .shadow(
+                                elevation = 8.dp,
+                                shape = RoundedCornerShape(20.dp),
+                                spotColor = Color(0x40D96B30)
+                            )
+                    ) {
+                        Text(
+                            text = if (connected) "Scan Another Mac QR" else "Scan Mac QR Code",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Cream Card 1 — SETUP checklist (matching TASKS card)
+                    PastelCard {
+                        Text(
+                            text = "SETUP",
+                            color = FoxInk,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 0.8.sp
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        ChecklistRow(
+                            label = "SMS, Call & Camera",
+                            checked = corePermsOk,
+                            onClick = { permLauncher.launch(permissionsToRequest) }
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        ChecklistRow(
+                            label = "Notification Access",
+                            checked = notifAccessOk,
+                            onClick = onOpenNotifAccess
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        ChecklistRow(
+                            label = "Background Activity",
+                            checked = batteryOk,
+                            onClick = onIgnoreBattery
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    // Cream Card 2 — Status / Reminder card (matching Reminder card)
+                    PastelCard {
+                        Text(
+                            text = if (connected) "Live Bridge" else "Reminder",
+                            color = FoxInk,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(
+                                        if (connected) Color(0xFFD5F0DF) else Color(0xFFD7ECFA)
+                                    )
+                            ) {
+                                Text(
+                                    text = if (connected) "✓" else "⇄",
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (connected) Color(0xFF2B7A4B) else Color(0xFF2F6FA3)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (connected) {
+                                        "Syncing SMS, calls & notifications with $desktopName."
+                                    } else {
+                                        feedback.ifBlank { "Turn off Developer Options anytime — DroidLink works without it!" }
+                                    },
+                                    color = FoxInk,
+                                    fontSize = 14.sp,
+                                    lineHeight = 19.sp
+                                )
+                                if (host.isNotBlank()) {
+                                    Text(
+                                        text = "$host:$port",
+                                        color = SubtleText,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else if (activeTab == 1) {
+                    Spacer(modifier = Modifier.height(18.dp))
+                    Text(
+                        text = "Phone Permissions",
+                        color = FoxInk,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Text(
+                        text = "Tap each row below until all circles turn green.",
+                        color = SubtleText,
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(top = 4.dp, bottom = 18.dp)
+                    )
+
+                    PastelCard {
+                        ChecklistRow(
+                            label = "1. Grant SMS, Call & Camera",
+                            checked = corePermsOk,
+                            onClick = { permLauncher.launch(permissionsToRequest) }
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        ChecklistRow(
+                            label = "2. Enable Notification Access",
+                            checked = notifAccessOk,
+                            onClick = onOpenNotifAccess
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        ChecklistRow(
+                            label = "3. Allow Background Activity",
+                            checked = batteryOk,
+                            onClick = onIgnoreBattery
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    PastelCard {
+                        Text(
+                            text = "Oppo / ColorOS Tip",
+                            color = FoxInk,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Lock DroidLink in Recents so ColorOS never stops SMS or call syncing. Once installed, you can turn Developer Options completely OFF for banking & UPI apps.",
+                            color = SubtleText,
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp
+                        )
+                    }
+                } else {
+                    Spacer(modifier = Modifier.height(18.dp))
+                    Text(
+                        text = "Manual Connect",
+                        color = FoxInk,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Text(
+                        text = status,
+                        color = SubtleText,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(top = 4.dp, bottom = 18.dp)
+                    )
+
+                    PastelCard {
+                        val fieldColors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = FoxOrange,
+                            unfocusedBorderColor = HollowLavender,
+                            focusedLabelColor = FoxOrange,
+                            focusedTextColor = FoxInk,
+                            unfocusedTextColor = FoxInk
+                        )
+                        OutlinedTextField(
+                            value = host,
+                            onValueChange = { host = it },
+                            label = { Text("Mac IP (Wi-Fi or Tailscale)") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = fieldColors
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = port,
+                            onValueChange = { port = it },
+                            label = { Text("Port") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = fieldColors
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = token,
+                            onValueChange = { token = it },
+                            label = { Text("Pairing Token") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = fieldColors
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = {
+                                    val cfg = PairingConfig(
+                                        host = host.trim(),
+                                        port = port.toIntOrNull() ?: 8765,
+                                        token = token.trim(),
+                                        name = desktopName
+                                    )
+                                    store.save(cfg)
+                                    onStartBridge()
+                                    feedback = "Connecting to ${cfg.host}..."
+                                    activeTab = 0
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = FoxOrange,
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier.weight(1f).height(46.dp)
+                            ) {
+                                Text("Connect", fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    onStopBridge()
+                                    feedback = "Disconnected"
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f).height(46.dp)
+                            ) {
+                                Text("Disconnect", color = FoxInk)
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(18.dp))
+            }
+
+            // Rounded Cream Bottom Navigation Bar (matching reference!)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        PastelCream,
+                        RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+                    )
+                    .navigationBarsPadding()
+                    .padding(horizontal = 34.dp, vertical = 14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    BottomTabItem(
+                        label = "Home",
+                        glyph = "⌂",
+                        active = activeTab == 0,
+                        onClick = { activeTab = 0 }
+                    )
+                    BottomTabItem(
+                        label = "Setup",
+                        glyph = "✓",
+                        active = activeTab == 1,
+                        onClick = { activeTab = 1 }
+                    )
+                    BottomTabItem(
+                        label = "Link",
+                        glyph = "⇄",
+                        active = activeTab == 2,
+                        onClick = { activeTab = 2 }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PastelCard(content: @Composable () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = 10.dp,
+                shape = RoundedCornerShape(24.dp),
+                ambientColor = Color(0x1F6C4AA8),
+                spotColor = Color(0x1A6C4AA8)
+            )
+            .background(PastelCream, RoundedCornerShape(24.dp))
+            .padding(20.dp)
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun ChecklistRow(
+    label: String,
+    checked: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .then(
+                    if (checked) {
+                        Modifier.background(SoftGreenCheck)
+                    } else {
+                        Modifier
+                            .background(Color.Transparent)
+                            .border(2.dp, HollowLavender, CircleShape)
+                    }
+                )
+        ) {
+            if (checked) {
+                Text(
+                    text = "✓",
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(14.dp))
+        Text(
+            text = label,
+            color = FoxInk,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Medium
+        )
+    }
+}
+
+@Composable
+private fun BottomTabItem(
+    label: String,
+    glyph: String,
+    active: Boolean,
+    onClick: () -> Unit
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 2.dp)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(if (active) NavActiveBg else Color.Transparent)
+        ) {
+            Text(
+                text = glyph,
+                color = if (active) Color.White else NavInactive,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        Text(
+            text = label,
+            color = if (active) FoxInk else SubtleText,
+            fontSize = 11.sp,
+            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+        )
+    }
+}

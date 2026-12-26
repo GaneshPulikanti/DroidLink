@@ -1,0 +1,31 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+// Safe, typed bridge exposed as window.connectAPI in React
+contextBridge.exposeInMainWorld('connectAPI', {
+  getStatus: () => ipcRenderer.invoke('connect:get-status'),
+  rotateToken: () => ipcRenderer.invoke('connect:rotate-token'),
+  sendCommand: (type, payload) => ipcRenderer.invoke('connect:send-command', { type, payload }),
+  copyText: (text) => ipcRenderer.invoke('connect:copy-text', text),
+  checkTools: () => ipcRenderer.invoke('connect:check-tools'),
+  adbDiscover: () => ipcRenderer.invoke('connect:adb-discover'),
+  adbPair: (endpoint, code) => ipcRenderer.invoke('connect:adb-pair', { endpoint, code }),
+  adbConnect: (endpoint) => ipcRenderer.invoke('connect:adb-connect', endpoint),
+  launchScrcpy: (options) => ipcRenderer.invoke('connect:launch-scrcpy', options),
+  stopScrcpy: () => ipcRenderer.invoke('connect:stop-scrcpy'),
+
+  onEvent: (callback) => {
+    const handler = (_evt, data) => callback(data);
+    ipcRenderer.on('connect:event', handler);
+    return () => ipcRenderer.removeListener('connect:event', handler);
+  },
+  onStatus: (callback) => {
+    const handler = (_evt, data) => callback(data);
+    ipcRenderer.on('connect:status', handler);
+    return () => ipcRenderer.removeListener('connect:status', handler);
+  },
+  onScrcpy: (callback) => {
+    const handler = (_evt, data) => callback(data);
+    ipcRenderer.on('connect:scrcpy', handler);
+    return () => ipcRenderer.removeListener('connect:scrcpy', handler);
+  },
+});

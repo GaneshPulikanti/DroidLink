@@ -1,0 +1,180 @@
+package com.ganesh.connect.service
+
+import android.app.Notification
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+import com.ganesh.connect.net.ConnectSocketClient
+
+class ConnectNotificationListener : NotificationListenerService() {
+
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        instance = this
+        if (ConnectSocketClient.isConnected) {
+            pushActiveNotifications()
+        }
+    }
+
+    override fun onListenerDisconnected() {
+        if (instance === this) instance = null
+        super.onListenerDisconnected()
+    }
+
+    override fun onNotificationPosted(sbn: StatusBarNotification) {
+        if (!ConnectSocketClient.isConnected) return
+        sendNotification(sbn)
+    }
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        if (sbn.packageName == packageName) return
+        if (sbn.key == activeCallNotifKey) {
+            activeCallNotifKey = null
+            activeCallActions = emptyList()
+        }
+        if (!ConnectSocketClient.isConnected) return
+        ConnectSocketClient.send("notification_removed", mapOf("key" to sbn.key))
+    }
+
+    fun pushActiveNotifications() {
+        try {
+            val active = activeNotifications ?: return
+            for (sbn in active) {
+                sendNotification(sbn)
+            }
+        } catch (_: Exception) {
+            // ignore
+        }
+    }
+
+    private fun sendNotification(sbn: StatusBarNotification) {
+        // Avoid mirroring our own foreground service notification
+        if (sbn.packageName == packageName) return
+        val n = sbn.notification ?: return
+        // Skip silent group summary headers
+        if ((n.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
+
+        val extras = n.extras ?: return
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+        val text = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+                ?.joinToString("\n") { it?.toString().orEmpty() }
+                ?.trim()
+                .orEmpty()
+
+        if (title.isBlank() && text.isBlank()) return
+
+        val appName = try {
+            val appInfo = packageManager.getApplicationInfo(sbn.packageName, 0)
+            packageManager.getApplicationLabel(appInfo).toString()
+        } catch (_: Exception) {
+            sbn.packageName
+        }
+
+        ConnectSocketClient.send(
+            "notification_posted",
+            mapOf(
+                "key" to sbn.key,
+                "appName" to appName,
+                "packageName" to sbn.packageName,
+                "title" to title,
+                "text" to text,
+                "time" to sbn.postTime
+            )
+        )
+
+        // Android 13 hides phone numbers from TelephonyCallback; Dialer's CATEGORY_CALL
+        // notification gives us the real caller name/number immediately.
+        if (n.category == Notification.CATEGORY_CALL && (title.isNotBlank() || text.isNotBlank())) {
+            val lower = text.lowercase()
+            val isOutgoingOrActive =
+                lower.contains("ongoing") ||
+                    lower.contains("active") ||
+                    lower.contains("speaking") ||
+                    lower.contains("dialing") ||
+                    lower.contains("dialling") ||
+                    lower.contains("calling") ||
+                    lower.contains("connecting") ||
+                    lower.contains("on hold") ||
+                    Regex("\\b\\d{1,2}:\\d{2}\\b").containsMatchIn(lower)
+
+            val isIncoming = lower.contains("incoming")
+
+            // Never downgrade an active/outgoing ("offhook") call back to "ringing"
+            val callState = when {
+                ConnectForegroundService.currentCallState == "offhook" -> "offhook"
+                isOutgoingOrActive -> "offhook"
+                isIncoming -> "ringing"
+                ConnectForegroundService.currentCallState == "ringing" -> "ringing"
+                else -> "offhook"
+            }
+
+            ConnectForegroundService.currentCallState = callState
+            ConnectForegroundService.lastCallerName = title.ifBlank { ConnectForegroundService.lastCallerName }
+            activeCallNotifKey = sbn.key
+            activeCallActions = n.actions?.toList().orEmpty()
+            ConnectSocketClient.send(
+                "call_state",
+                mapOf(
+                    "state" to callState,
+                    "number" to (ConnectForegroundService.lastCallerNumber ?: ""),
+                    "contactName" to (ConnectForegroundService.lastCallerName ?: title)
+                )
+            )
+        }
+    }
+
+    /**
+     * Triggers Google Dialer's own ongoing-call notification action (Speaker, Mute, etc.).
+     * Because the PendingIntent executes inside the Dialer UID, Android 13 lets it actually
+     * switch the real cellular call audio route (unlike AudioManager.setCommunicationDevice).
+     */
+    fun triggerCallAudioAction(route: String): Pair<Boolean, String?> {
+        val actions = activeCallActions
+        if (actions.isEmpty()) {
+            return false to "No Dialer call notification actions available"
+        }
+
+        val keywords = when (route) {
+            "speaker" -> listOf("speaker", "loudspeaker")
+            "earpiece" -> listOf("earpiece", "handset", "phone", "speaker") // "speaker" toggles back off if active
+            "bluetooth" -> listOf("bluetooth", "headset", "bt")
+            "mute" -> listOf("mute")
+            "unmute" -> listOf("unmute", "mute")
+            else -> emptyList()
+        }
+
+        val match = actions.firstOrNull { action ->
+            val label = action.title?.toString()?.lowercase().orEmpty()
+            keywords.any { kw ->
+                when (route) {
+                    "mute" -> label.contains("mute") && !label.contains("unmute")
+                    else -> label.contains(kw)
+                }
+            }
+        } ?: return false to "Dialer has no '$route' button on this call (available: ${actions.joinToString { it.title?.toString().orEmpty() }})"
+
+        return try {
+            match.actionIntent.send()
+            true to null
+        } catch (e: Exception) {
+            false to (e.message ?: "Failed to invoke Dialer action")
+        }
+    }
+
+    fun dismissRemote(key: String) {
+        try {
+            cancelNotification(key)
+        } catch (_: Exception) {
+            // ignore
+        }
+    }
+
+    companion object {
+        var instance: ConnectNotificationListener? = null
+        @Volatile private var activeCallNotifKey: String? = null
+        @Volatile private var activeCallActions: List<Notification.Action> = emptyList()
+    }
+}

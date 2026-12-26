@@ -1,11 +1,12 @@
-# Connect — Phone Link for Mac (and Windows) + Android
+# DroidLink — Phone Link for Mac (and Windows) + Android
 
 A local-first, zero-cloud, zero-subscription bridge between your **Mac (or Windows)** and your **Android phone** (tested design for **Oppo F19 Pro / ColorOS** and newer Android versions).
 
 ## Folder Structure
 
 ```text
-connect/
+DroidLink/
+├── assets/          # Brand logo & shared media assets (droidlink-logo.png)
 ├── shared/          # Shared JSON WebSocket protocol docs (PROTOCOL.md, protocol.json)
 ├── desktop/         # Electron + React + Vite + ws desktop app (macOS & Windows)
 └── android/         # Kotlin + Jetpack Compose + OkHttp companion app (open in Android Studio)
@@ -14,7 +15,8 @@ connect/
 ## 1. Run the Desktop App (Mac)
 
 ```bash
-cd /Users/ganesh/connect/desktop
+cd desktop
+npm install
 npm run dev
 ```
 
@@ -35,15 +37,15 @@ brew install scrcpy
 
 On your Oppo F19 Pro:
 1. Enable **Developer Options** → **Wireless Debugging** (Android 11+).
-2. In **Connect → Screen Control**, enter the `IP:PORT` shown on your phone and click **Connect**, then **Launch Phone Screen**.
+2. In **DroidLink → Screen Control**, enter the `IP:PORT` shown on your phone and click **Connect**, then **Launch Phone Screen**.
 
 *(Tip: Install free **Tailscale** on both your Mac and Android to use the same setup from anywhere over the internet.)*
 
 ## 3. Build & Install the Android App (Oppo F19 Pro / Android)
 
-1. Open **Android Studio** → **Open** → select `/Users/ganesh/connect/android`.
+1. Open **Android Studio** → **Open** → select the `android/` folder.
 2. Let Gradle sync (Android Studio uses its bundled JDK 17/21 automatically).
-3. Connect your phone via USB (or Wireless Debugging) and click **Run ▶** to install **Connect**.
+3. Connect your phone via USB (or Wireless Debugging) and click **Run ▶** to install **DroidLink**.
 4. Inside the Android app, tap the 3 setup buttons:
    1. **Grant SMS, Call & Camera Permissions**
    2. **Enable Notification Access**
@@ -59,4 +61,5 @@ On your Oppo F19 Pro:
 - **Android WebSocket client:** `android/app/src/main/java/com/ganesh/connect/net/ConnectSocketClient.kt`
 - **Background service + SIM SMS/call control:** `android/app/src/main/java/com/ganesh/connect/service/ConnectForegroundService.kt`
 - **Jetpack Compose UI (React's twin on Android!):** `android/app/src/main/java/com/ganesh/connect/MainActivity.kt`
-# DroidLink
+- **Custom fox mascot & vertical QR scanner:** `android/app/src/main/java/com/ganesh/connect/ui/FoxMascot.kt` & `PortraitScanActivity.kt`
+- **Auto-start on boot:** `android/app/src/main/java/com/ganesh/connect/service/BootReceiver.kt`
