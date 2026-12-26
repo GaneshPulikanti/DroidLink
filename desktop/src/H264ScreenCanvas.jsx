@@ -411,7 +411,7 @@ const H264ScreenCanvas = React.memo(function H264ScreenCanvas({
           </div>
         </div>
       ) : (
-        <div className="mirror-canvas-wrap" style={{ display: hasFrame ? 'inline-block' : 'none' }}>
+        <div className="mirror-canvas-wrap" style={{ display: hasFrame ? 'flex' : 'none' }}>
           <canvas
             ref={canvasRef}
             className={`mirror-image ${touchEnabled ? 'mirror-interactive' : ''}`}
