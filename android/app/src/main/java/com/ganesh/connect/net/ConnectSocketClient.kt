@@ -56,9 +56,13 @@ object ConnectSocketClient {
         .build()
 
     private val handler = Handler(Looper.getMainLooper())
+    private var reconnectRunnable: Runnable? = null
+    @Volatile
     private var webSocket: WebSocket? = null
     private var activeConfig: PairingConfig? = null
     private var manualDisconnect = false
+    @Volatile
+    private var isConnecting = false
     private var hostCandidates: List<String> = emptyList()
     private var hostIndex = 0
 
@@ -162,12 +166,15 @@ object ConnectSocketClient {
         })
     }
 
+    fun isActiveOrConnecting(): Boolean = isConnected || isConnecting
+
     fun connect(config: PairingConfig) {
-        // Avoid tearing down an already healthy connection to the exact same Mac
-        if (isConnected && activeConfig == config && webSocket != null) {
-            updateStatus(true, statusText)
+        // Avoid tearing down an already healthy OR in-flight connection to the exact same Mac
+        if ((isConnected || isConnecting) && activeConfig == config && webSocket != null) {
+            if (isConnected) updateStatus(true, statusText)
             return
         }
+        cancelReconnect()
         activeConfig = config
         hostCandidates = buildList {
             add(config.host.trim())
@@ -182,24 +189,34 @@ object ConnectSocketClient {
     }
 
     private fun openSocket(config: PairingConfig, targetHost: String) {
-        webSocket?.cancel()
+        cancelReconnect()
+        val prev = webSocket
+        webSocket = null
+        try {
+            prev?.cancel()
+        } catch (_: Exception) {
+        }
+
+        isConnecting = true
         val url = "ws://$targetHost:${config.port}"
         val label = if (hostCandidates.size > 1) "$targetHost (${hostIndex + 1}/${hostCandidates.size})" else targetHost
         updateStatus(false, "Connecting to $label...")
 
         val request = Request.Builder().url(url).build()
-        webSocket = client.newWebSocket(request, object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) {
+        val socket = client.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(ws: WebSocket, response: Response) {
+                if (ws !== webSocket) return
                 val authPayload = mapOf(
                     "token" to config.token,
                     "deviceName" to "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}",
                     "deviceModel" to Build.MODEL,
                     "androidVersion" to Build.VERSION.RELEASE
                 )
-                webSocket.send(Protocol.envelope("auth", authPayload))
+                ws.send(Protocol.envelope("auth", authPayload))
             }
 
-            override fun onMessage(webSocket: WebSocket, text: String) {
+            override fun onMessage(ws: WebSocket, text: String) {
+                if (ws !== webSocket) return
                 try {
                     val obj = JsonParser.parseString(text).asJsonObject
                     val type = obj.get("type")?.asString ?: return
@@ -210,9 +227,15 @@ object ConnectSocketClient {
                     }
 
                     when (type) {
-                        "auth_ok" -> updateStatus(true, "Connected to ${payload.get("desktopName")?.asString ?: config.name}")
+                        "auth_ok" -> {
+                            isConnecting = false
+                            cancelReconnect()
+                            updateStatus(true, "Connected to ${payload.get("desktopName")?.asString ?: config.name}")
+                        }
                         "auth_error" -> {
+                            isConnecting = false
                             manualDisconnect = true
+                            cancelReconnect()
                             updateStatus(false, "Auth failed — re-scan QR code")
                         }
                         "ping" -> send("pong", emptyMap<String, Any>())
@@ -223,18 +246,40 @@ object ConnectSocketClient {
                 }
             }
 
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            override fun onClosed(ws: WebSocket, code: Int, reason: String) {
+                // Ignore callbacks from old/cancelled/replaced sockets!
+                if (ws !== webSocket) {
+                    Log.d(TAG, "Ignoring stale onClosed code=$code reason=$reason")
+                    return
+                }
+                isConnecting = false
+                webSocket = null
                 Log.w(TAG, "Socket closed code=$code reason=$reason")
                 updateStatus(false, "Disconnected ($reason)")
-                scheduleReconnect()
+                if (code != 4002) {
+                    scheduleReconnect()
+                }
             }
 
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+                // Ignore callbacks from old/cancelled/replaced sockets!
+                if (ws !== webSocket) {
+                    Log.d(TAG, "Ignoring stale onFailure: ${t.message}")
+                    return
+                }
+                isConnecting = false
+                webSocket = null
                 Log.e(TAG, "Socket failure: ${t.message}", t)
                 updateStatus(false, "Retrying: ${t.message ?: "network error"}")
                 scheduleReconnect()
             }
         })
+        webSocket = socket
+    }
+
+    private fun cancelReconnect() {
+        reconnectRunnable?.let { handler.removeCallbacks(it) }
+        reconnectRunnable = null
     }
 
     private fun scheduleReconnect() {
@@ -244,10 +289,15 @@ object ConnectSocketClient {
         // Automatically cycle between Wi-Fi and Tailscale IPs when roaming home <-> away
         hostIndex = (hostIndex + 1) % hostCandidates.size
         val nextHost = hostCandidates[hostIndex]
-        handler.removeCallbacksAndMessages(null)
-        handler.postDelayed({
-            if (!manualDisconnect) openSocket(cfg, nextHost)
-        }, 3500)
+        cancelReconnect()
+        val runnable = Runnable {
+            reconnectRunnable = null
+            if (!manualDisconnect && !isConnected && !isConnecting) {
+                openSocket(cfg, nextHost)
+            }
+        }
+        reconnectRunnable = runnable
+        handler.postDelayed(runnable, 4000)
     }
 
     fun send(type: String, payload: Any) {
@@ -264,9 +314,14 @@ object ConnectSocketClient {
 
     fun disconnect() {
         manualDisconnect = true
-        handler.removeCallbacksAndMessages(null)
-        webSocket?.close(1000, "User disconnected")
+        isConnecting = false
+        cancelReconnect()
+        val prev = webSocket
         webSocket = null
+        try {
+            prev?.close(1000, "User disconnected")
+        } catch (_: Exception) {
+        }
         updateStatus(false, "Disconnected")
     }
 

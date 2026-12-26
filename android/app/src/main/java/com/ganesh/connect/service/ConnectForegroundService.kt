@@ -605,7 +605,7 @@ class ConnectForegroundService : Service() {
     private fun startAutoLanReconnectLoop() {
         val runnable = object : Runnable {
             override fun run() {
-                if (!ConnectSocketClient.isConnected && !discoveryRunning) {
+                if (!ConnectSocketClient.isActiveOrConnecting() && !discoveryRunning) {
                     val store = PairingStore(this@ConnectForegroundService)
                     val saved = store.load()
                     if (saved != null) {
@@ -614,7 +614,7 @@ class ConnectForegroundService : Service() {
                             try {
                                 val found = LanDiscovery.discover(1000)
                                 val match = found.firstOrNull { it.name.equals(saved.name, ignoreCase = true) }
-                                if (match != null && !ConnectSocketClient.isConnected) {
+                                if (match != null && !ConnectSocketClient.isActiveOrConnecting()) {
                                     val updated = saved.copy(
                                         host = match.host,
                                         port = match.port,
