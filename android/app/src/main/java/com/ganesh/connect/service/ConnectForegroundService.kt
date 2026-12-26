@@ -85,6 +85,24 @@ class ConnectForegroundService : Service() {
                 val key = payload.get("key")?.asString ?: return
                 ConnectNotificationListener.instance?.dismissRemote(key)
             }
+            "reply_notification" -> {
+                val key = payload.get("key")?.asString ?: return
+                val text = payload.get("text")?.asString?.trim().orEmpty()
+                if (text.isEmpty()) return
+                val listener = ConnectNotificationListener.instance
+                if (listener == null) {
+                    ConnectSocketClient.send(
+                        "action_ack",
+                        mapOf("action" to "reply_notification", "success" to false, "error" to "Notification access unavailable")
+                    )
+                    return
+                }
+                val (ok, err) = listener.replyToNotification(key, text)
+                ConnectSocketClient.send(
+                    "action_ack",
+                    mapOf("action" to "reply_notification", "success" to ok, "error" to err)
+                )
+            }
             "start_screen_share" -> requestScreenShareFromMac()
             "stop_screen_share" -> ScreenMirrorService.stop(this)
             "request_keyframe" -> ScreenMirrorService.requestKeyframe(this)

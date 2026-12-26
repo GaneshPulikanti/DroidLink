@@ -59,6 +59,8 @@ object ConnectSocketClient {
     private var webSocket: WebSocket? = null
     private var activeConfig: PairingConfig? = null
     private var manualDisconnect = false
+    private var hostCandidates: List<String> = emptyList()
+    private var hostIndex = 0
 
     @Volatile
     var isConnected: Boolean = false
@@ -88,14 +90,23 @@ object ConnectSocketClient {
             return
         }
         activeConfig = config
+        hostCandidates = buildList {
+            add(config.host.trim())
+            config.altHosts.forEach { alt ->
+                val trimmed = alt.trim()
+                if (trimmed.isNotBlank() && !contains(trimmed)) add(trimmed)
+            }
+        }
+        hostIndex = 0
         manualDisconnect = false
-        openSocket(config)
+        openSocket(config, hostCandidates[0])
     }
 
-    private fun openSocket(config: PairingConfig) {
+    private fun openSocket(config: PairingConfig, targetHost: String) {
         webSocket?.cancel()
-        val url = "ws://${config.host}:${config.port}"
-        updateStatus(false, "Connecting to ${config.host}...")
+        val url = "ws://$targetHost:${config.port}"
+        val label = if (hostCandidates.size > 1) "$targetHost (${hostIndex + 1}/${hostCandidates.size})" else targetHost
+        updateStatus(false, "Connecting to $label...")
 
         val request = Request.Builder().url(url).build()
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
@@ -150,10 +161,14 @@ object ConnectSocketClient {
     private fun scheduleReconnect() {
         if (manualDisconnect) return
         val cfg = activeConfig ?: return
+        if (hostCandidates.isEmpty()) return
+        // Automatically cycle between Wi-Fi and Tailscale IPs when roaming home <-> away
+        hostIndex = (hostIndex + 1) % hostCandidates.size
+        val nextHost = hostCandidates[hostIndex]
         handler.removeCallbacksAndMessages(null)
         handler.postDelayed({
-            if (!manualDisconnect) openSocket(cfg)
-        }, 4000)
+            if (!manualDisconnect) openSocket(cfg, nextHost)
+        }, 3500)
     }
 
     fun send(type: String, payload: Any) {

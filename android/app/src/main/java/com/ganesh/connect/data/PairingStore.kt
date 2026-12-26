@@ -6,8 +6,13 @@ class PairingStore(context: Context) {
     private val prefs = context.getSharedPreferences("connect_pairing", Context.MODE_PRIVATE)
 
     fun save(config: PairingConfig) {
+        val cleanAlts = config.altHosts
+            .map { it.trim() }
+            .filter { it.isNotBlank() && it != config.host.trim() }
+            .distinct()
         prefs.edit()
             .putString("host", config.host.trim())
+            .putString("altHosts", cleanAlts.joinToString(","))
             .putInt("port", config.port)
             .putString("token", config.token.trim())
             .putString("name", config.name)
@@ -18,11 +23,17 @@ class PairingStore(context: Context) {
         val host = prefs.getString("host", null) ?: return null
         val token = prefs.getString("token", null) ?: return null
         if (host.isBlank() || token.isBlank()) return null
+        val rawAlts = prefs.getString("altHosts", "").orEmpty()
+        val alts = rawAlts.split(",")
+            .map { it.trim() }
+            .filter { it.isNotBlank() && it != host }
+            .distinct()
         return PairingConfig(
             host = host,
             port = prefs.getInt("port", 8765),
             token = token,
-            name = prefs.getString("name", "Mac Desktop") ?: "Mac Desktop"
+            name = prefs.getString("name", "Mac Desktop") ?: "Mac Desktop",
+            altHosts = alts
         )
     }
 

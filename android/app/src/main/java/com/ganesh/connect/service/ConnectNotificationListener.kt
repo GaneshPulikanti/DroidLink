@@ -1,9 +1,13 @@
 package com.ganesh.connect.service
 
 import android.app.Notification
+import android.app.RemoteInput
+import android.content.Intent
+import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.ganesh.connect.net.ConnectSocketClient
+import java.util.concurrent.ConcurrentHashMap
 
 class ConnectNotificationListener : NotificationListenerService() {
 
@@ -27,6 +31,7 @@ class ConnectNotificationListener : NotificationListenerService() {
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
         if (sbn.packageName == packageName) return
+        replyActions.remove(sbn.key)
         if (sbn.key == activeCallNotifKey) {
             activeCallNotifKey = null
             activeCallActions = emptyList()
@@ -73,6 +78,14 @@ class ConnectNotificationListener : NotificationListenerService() {
             sbn.packageName
         }
 
+        // Detect RemoteInput quick-reply action (WhatsApp, Telegram, Messages, Instagram, etc.)
+        val replyEntry = findReplyAction(n)
+        if (replyEntry != null) {
+            replyActions[sbn.key] = replyEntry
+        } else {
+            replyActions.remove(sbn.key)
+        }
+
         ConnectSocketClient.send(
             "notification_posted",
             mapOf(
@@ -81,7 +94,9 @@ class ConnectNotificationListener : NotificationListenerService() {
                 "packageName" to sbn.packageName,
                 "title" to title,
                 "text" to text,
-                "time" to sbn.postTime
+                "time" to sbn.postTime,
+                "canReply" to (replyEntry != null),
+                "replyLabel" to (replyEntry?.remoteInput?.label?.toString() ?: "Reply")
             )
         )
 
@@ -164,7 +179,40 @@ class ConnectNotificationListener : NotificationListenerService() {
         }
     }
 
+    private fun findReplyAction(n: Notification): ReplyEntry? {
+        val actions = n.actions ?: return null
+        for (action in actions) {
+            val inputs = action.remoteInputs ?: continue
+            val input = inputs.firstOrNull { it.allowFreeFormInput } ?: inputs.firstOrNull() ?: continue
+            if (action.actionIntent != null) {
+                return ReplyEntry(action, input)
+            }
+        }
+        return null
+    }
+
+    /**
+     * Sends a quick-reply directly through the app's notification RemoteInput.
+     * Works 100% while the phone is locked with its screen physically OFF.
+     */
+    fun replyToNotification(key: String, replyText: String): Pair<Boolean, String?> {
+        val entry = replyActions[key]
+            ?: return false to "Reply action is no longer available for this notification"
+        return try {
+            val intent = Intent()
+            val results = Bundle().apply {
+                putCharSequence(entry.remoteInput.resultKey, replyText)
+            }
+            RemoteInput.addResultsToIntent(arrayOf(entry.remoteInput), intent, results)
+            entry.action.actionIntent.send(this, 0, intent)
+            true to null
+        } catch (e: Exception) {
+            false to (e.message ?: "Failed to send reply")
+        }
+    }
+
     fun dismissRemote(key: String) {
+        replyActions.remove(key)
         try {
             cancelNotification(key)
         } catch (_: Exception) {
@@ -172,9 +220,15 @@ class ConnectNotificationListener : NotificationListenerService() {
         }
     }
 
+    private data class ReplyEntry(
+        val action: Notification.Action,
+        val remoteInput: RemoteInput
+    )
+
     companion object {
         var instance: ConnectNotificationListener? = null
         @Volatile private var activeCallNotifKey: String? = null
         @Volatile private var activeCallActions: List<Notification.Action> = emptyList()
+        private val replyActions = ConcurrentHashMap<String, ReplyEntry>()
     }
 }

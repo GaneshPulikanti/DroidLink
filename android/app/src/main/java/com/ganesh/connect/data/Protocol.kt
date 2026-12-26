@@ -7,7 +7,8 @@ data class PairingConfig(
     val host: String,
     val port: Int = 8765,
     val token: String,
-    val name: String = "Mac Desktop"
+    val name: String = "Mac Desktop",
+    val altHosts: List<String> = emptyList()
 )
 
 data class SmsItem(

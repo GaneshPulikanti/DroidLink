@@ -109,6 +109,11 @@ class MainActivity : ComponentActivity() {
         val store = PairingStore(this)
         val showInitialSplash = savedInstanceState == null
 
+        // Auto-reconnect in the background whenever pairing config is already saved
+        if (savedInstanceState == null && store.load() != null && !ConnectSocketClient.isConnected) {
+            ConnectForegroundService.start(this)
+        }
+
         setContent {
             var showSplash by remember { mutableStateOf(showInitialSplash) }
             MaterialTheme(

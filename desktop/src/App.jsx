@@ -159,6 +159,7 @@ export default function App() {
   const [draft, setDraft] = useState('');
 
   const [notifications, setNotifications] = useState([]);
+  const [replyDrafts, setReplyDrafts] = useState({});
   const [calls, setCalls] = useState([]);
   const [sims, setSims] = useState([]);
   const [simPicker, setSimPicker] = useState(null); // { number, contactName }
@@ -290,7 +291,11 @@ export default function App() {
           }
           break;
         case 'action_ack':
-          if (!payload.success) notify(`Action failed: ${payload.error || payload.action}`);
+          if (payload.action === 'reply_notification') {
+            notify(payload.success ? 'Reply sent!' : `Reply failed: ${payload.error || 'error'}`);
+          } else if (!payload.success) {
+            notify(`Action failed: ${payload.error || payload.action}`);
+          }
           break;
         case 'server_error':
           notify(`Server error: ${payload.message}`);
@@ -470,6 +475,23 @@ export default function App() {
     if (connected) await api.sendCommand('dismiss_notification', { key });
   };
 
+  const handleReplyNotif = async (e, notif) => {
+    e.preventDefault();
+    const text = (replyDrafts[notif.key] || '').trim();
+    if (!text) return;
+    if (demoMode && !connected) {
+      notify(`Demo reply sent to ${notif.appName}`);
+      setReplyDrafts((prev) => ({ ...prev, [notif.key]: '' }));
+      return;
+    }
+    const res = await api.sendCommand('reply_notification', { key: notif.key, text });
+    if (res.ok) {
+      setReplyDrafts((prev) => ({ ...prev, [notif.key]: '' }));
+    } else {
+      notify(res.error);
+    }
+  };
+
   const handleSync = async () => {
     if (!connected) {
       notify('Connect your phone first');
@@ -530,9 +552,13 @@ export default function App() {
   }, [api]);
 
   const qrHost = selectedHost || pairing?.host || '';
+  const altHosts = (pairing?.addresses || [])
+    .map((a) => a.address)
+    .filter((addr) => addr && addr !== qrHost);
   const qrPayload = pairing
     ? JSON.stringify({
         host: qrHost,
+        altHosts,
         port: pairing.port,
         token: pairing.token,
         name: pairing.name,
@@ -831,17 +857,38 @@ export default function App() {
             ) : (
               <div className="notif-list">
                 {notifications.map((n) => (
-                  <div key={n.key} className="notif-card">
-                    <div>
-                      <div className="notif-app">
-                        {n.appName || n.packageName} · {formatTime(n.time)}
+                  <div key={n.key} className="notif-card" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
+                      <div>
+                        <div className="notif-app">
+                          {n.appName || n.packageName} · {formatTime(n.time)}
+                        </div>
+                        <div className="notif-title">{n.title}</div>
+                        <div className="notif-text">{n.text}</div>
                       </div>
-                      <div className="notif-title">{n.title}</div>
-                      <div className="notif-text">{n.text}</div>
+                      <button className="btn btn-sm" onClick={() => handleDismissNotif(n.key)}>
+                        <Trash2 size={13} />
+                      </button>
                     </div>
-                    <button className="btn btn-sm" onClick={() => handleDismissNotif(n.key)}>
-                      <Trash2 size={13} />
-                    </button>
+                    {n.canReply && (
+                      <form className="row-sm" onSubmit={(e) => handleReplyNotif(e, n)}>
+                        <input
+                          className="input"
+                          placeholder={n.replyLabel ? `${n.replyLabel} via ${n.appName || 'app'}...` : 'Quick reply...'}
+                          value={replyDrafts[n.key] || ''}
+                          onChange={(e) =>
+                            setReplyDrafts((prev) => ({ ...prev, [n.key]: e.target.value }))
+                          }
+                        />
+                        <button
+                          className="btn btn-primary btn-sm"
+                          type="submit"
+                          disabled={!(replyDrafts[n.key] || '').trim()}
+                        >
+                          <Send size={12} /> Reply
+                        </button>
+                      </form>
+                    )}
                   </div>
                 ))}
               </div>
