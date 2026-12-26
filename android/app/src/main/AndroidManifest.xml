@@ -70,7 +70,7 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
-        <!-- Native MediaProjection screen streamer (zero Developer Options / zero adb) -->
+        <!-- Native MediaProjection H.264 screen streamer (zero Developer Options) -->
         <service
             android:name=".service.ScreenMirrorService"
             android:exported="false"

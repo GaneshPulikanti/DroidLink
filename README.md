@@ -24,22 +24,13 @@ You can click **Try Demo Mode** in the bottom-left sidebar to immediately test:
 - SMS conversations & **1-click OTP Copy**
 - Live notifications feed
 - Incoming/active call banner & SIM dialer
-- QR Pairing code & token regeneration
-- Screen Control (`scrcpy` launcher)
+- QR Pairing code, **Upload QR Image**, **Save QR PNG** & token regeneration
+- Native **Hardware H.264 Screen Mirror** (`MediaProjection` → WebCodecs, **no Developer Options required**)
 
-## 2. Optional: Enable Full Screen Mirroring & Mouse/Keyboard Control
+## 2. Offline & Remote Access
 
-Install `scrcpy` once:
-
-```bash
-brew install scrcpy
-```
-
-On your Oppo F19 Pro:
-1. Enable **Developer Options** → **Wireless Debugging** (Android 11+).
-2. In **DroidLink → Screen Control**, enter the `IP:PORT` shown on your phone and click **Connect**, then **Launch Phone Screen**.
-
-*(Tip: Install free **Tailscale** on both your Mac and Android to use the same setup from anywhere over the internet.)*
+- **Local Wi-Fi / Phone Hotspot (100% offline):** No internet required — SMS, OTPs, calls, notifications, and live H.264 screen mirroring run directly over LAN (`ws://192.168.x.x:8765`).
+- **Anywhere (optional):** Install free **Tailscale** on both your Mac and Android to connect over mobile data or any remote Wi-Fi.
 
 ## 3. Build & Install the Android App (Oppo F19 Pro / Android)
 

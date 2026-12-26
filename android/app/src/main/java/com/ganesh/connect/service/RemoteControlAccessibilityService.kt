@@ -17,7 +17,7 @@ import com.ganesh.connect.net.ConnectSocketClient
 
 /**
  * Optional AccessibilityService allowing DroidLink on Mac to send taps, swipes,
- * and Back/Home/Recents actions WITHOUT Developer Options or adb.
+ * and Back/Home/Recents actions WITHOUT Developer Options.
  * Strictly gesture-only — does not read screen text or passwords.
  */
 class RemoteControlAccessibilityService : AccessibilityService() {

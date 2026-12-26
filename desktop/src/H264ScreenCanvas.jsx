@@ -339,7 +339,7 @@ const H264ScreenCanvas = React.memo(function H264ScreenCanvas({
         <div className="mirror-empty">
           <div style={{ fontWeight: 600, fontSize: 14 }}>WebCodecs Unavailable</div>
           <div style={{ fontSize: 12, color: 'var(--text-muted)', maxWidth: 240 }}>
-            Please update Electron or use the optional scrcpy fallback below.
+            Please update Electron to enable hardware WebCodecs screen mirroring.
           </div>
         </div>
       ) : (
