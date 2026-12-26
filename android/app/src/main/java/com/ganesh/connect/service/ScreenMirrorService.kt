@@ -282,6 +282,7 @@ class ScreenMirrorService : Service() {
 
                 if (isConfig) {
                     cachedConfig = payload
+                    Log.i(TAG, "Emitting H.264 CONFIG ${payload.size}B (${width}x${height})")
                     sendVideoPacket(TYPE_CONFIG, width, height, currentFps, info.presentationTimeUs / 1000L, payload)
                     continue
                 }
@@ -514,10 +515,10 @@ class ScreenMirrorService : Service() {
         private const val HEADER_SIZE = 12
 
         private const val MAX_LONG_SIDE_PX = 1280 // Crisp 576x1280 on 1080x2400 phones
-        private const val BITRATE_BPS = 4_000_000 // 4 Mbps crisp UI & text
-        private const val TARGET_FPS = 60
+        private const val BITRATE_BPS = 2_500_000 // 2.5 Mbps crisp UI/text without saturating Wi-Fi
+        private const val TARGET_FPS = 30
         private const val I_FRAME_INTERVAL_SEC = 1
-        private const val MAX_QUEUE_BYTES = 512_000L
+        private const val MAX_QUEUE_BYTES = 180_000L // Tight backpressure cap for low latency
 
         @Volatile
         var isRunning: Boolean = false

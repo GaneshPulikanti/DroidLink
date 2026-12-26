@@ -99,7 +99,11 @@ class ConnectWSServer {
   start() {
     if (this.wss) return;
 
-    this.wss = new WebSocketServer({ host: '0.0.0.0', port: this.port });
+    this.wss = new WebSocketServer({
+      host: '0.0.0.0',
+      port: this.port,
+      perMessageDeflate: false,
+    });
 
     this.wss.on('listening', () => {
       this._emitStatus();

@@ -3,6 +3,7 @@ package com.ganesh.connect.net
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import com.ganesh.connect.data.PairingConfig
 import com.ganesh.connect.data.Protocol
 import com.google.gson.JsonObject
@@ -45,9 +46,12 @@ private class NoDelaySocketFactory : SocketFactory() {
 }
 
 object ConnectSocketClient {
+    private const val TAG = "DroidLinkSocket"
     private val client = OkHttpClient.Builder()
         .socketFactory(NoDelaySocketFactory())
-        .pingInterval(20, TimeUnit.SECONDS)
+        // Disable aggressive RFC-6455 ping timeout — app-level heartbeat in wsServer.cjs
+        // keeps the bridge alive without killing active H.264 video bursts.
+        .pingInterval(0, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
 
@@ -130,11 +134,13 @@ object ConnectSocketClient {
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                Log.w(TAG, "Socket closed code=$code reason=$reason")
                 updateStatus(false, "Disconnected ($reason)")
                 scheduleReconnect()
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                Log.e(TAG, "Socket failure: ${t.message}", t)
                 updateStatus(false, "Retrying: ${t.message ?: "network error"}")
                 scheduleReconnect()
             }

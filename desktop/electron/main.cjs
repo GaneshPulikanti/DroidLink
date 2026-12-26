@@ -110,6 +110,7 @@ app.whenReady().then(() => {
     desktopName: config.desktopName,
     port: config.port,
     onVideoFrame: (buf) => {
+      if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isLoading()) return;
       emitToRenderer('connect:video', buf);
     },
     onEvent: (event) => {
