@@ -278,7 +278,19 @@ export default function App() {
       setClientInfo(s.clientInfo);
       setPairing(s.pairing);
       if (s.connected) {
-        setDemoMode(false);
+        if (demoModeRef.current) {
+          // Wipe all sample demo data the instant a real phone connects
+          setDemoMode(false);
+          setMessages([]);
+          setCalls([]);
+          setSims([]);
+          setSelectedAddress('');
+          setMediaState({ active: false, title: '', artist: '', appName: '', isPlaying: false });
+        }
+        // Reset active notifications so stale dismissed items never linger after reconnect
+        setNotifications([]);
+        setExpandedNotifs({});
+        setReplyDrafts({});
         setDeviceStatus((prev) => ({
           ...prev,
           deviceName: s.clientInfo?.deviceName || 'Android Phone',
