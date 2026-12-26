@@ -115,6 +115,16 @@ class ConnectForegroundService : Service() {
             "screen_input" -> handleScreenInput(payload)
             "ring_phone" -> FindMyPhoneHelper.startRinging(this)
             "stop_ring" -> FindMyPhoneHelper.stopRinging(this)
+            "media_control" -> {
+                val action = payload.get("action")?.asString ?: return
+                val (ok, err) = MediaSessionHelper.control(this, action)
+                if (!ok) {
+                    ConnectSocketClient.send(
+                        "action_ack",
+                        mapOf("action" to "media_control", "success" to false, "error" to (err ?: "Failed"))
+                    )
+                }
+            }
             "clipboard_set" -> {
                 val text = payload.get("text")?.asString ?: return
                 handler.post {
@@ -258,6 +268,8 @@ class ConnectForegroundService : Service() {
                 )
             )
             ConnectSocketClient.send("find_phone_state", mapOf("ringing" to FindMyPhoneHelper.isRinging))
+            ConnectNotificationListener.instance?.let { MediaSessionHelper.start(it) }
+            MediaSessionHelper.pushState()
             ConnectNotificationListener.instance?.pushActiveNotifications()
         }.start()
     }

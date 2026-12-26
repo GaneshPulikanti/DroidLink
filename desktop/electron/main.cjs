@@ -175,9 +175,15 @@ app.whenReady().then(() => {
       } else if (event.type === 'call_state' && event.payload.state === 'idle') {
         lastRingingAlertAt = 0;
       } else if (event.type === 'notification_posted') {
+        const otp = event.payload.otpCode || undefined;
         showNativeNotification({
-          title: `${event.payload.appName || 'Phone'}: ${event.payload.title || ''}`.trim(),
-          body: event.payload.text || '',
+          title: otp
+            ? `OTP ${otp} — ${event.payload.appName || 'Phone'}`
+            : `${event.payload.appName || 'Phone'}: ${event.payload.title || ''}`.trim(),
+          body: otp
+            ? `Click to copy ${otp}\n${event.payload.text || event.payload.fullText || ''}`
+            : event.payload.text || event.payload.fullText || '',
+          otpCode: otp,
         });
       }
     },

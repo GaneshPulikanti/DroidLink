@@ -4,25 +4,34 @@ import {
   BatteryCharging,
   Bluetooth,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Delete,
   Download,
+  LayoutDashboard,
   MessageSquare,
   Mic,
   MicOff,
   MonitorSmartphone,
+  Music,
+  Pause,
   Phone,
   PhoneCall,
   PhoneIncoming,
   PhoneMissed,
   PhoneOff,
   PhoneOutgoing,
+  Play,
   QrCode,
   RefreshCw,
   Send,
+  SkipBack,
+  SkipForward,
   Smartphone,
   Sparkles,
   Trash2,
+  Volume1,
   Volume2,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
@@ -61,20 +70,43 @@ const DEMO_MESSAGES = [
 
 const DEMO_NOTIFS = [
   {
+    key: 'n-gmail',
+    appName: 'Gmail',
+    packageName: 'com.google.android.gm',
+    title: 'Your Google Verification Code',
+    subText: 'ganesh@example.com',
+    text: 'Use 739104 to verify your sign-in from a new device...',
+    fullText:
+      'Hi Ganesh,\n\nWe noticed a sign-in attempt on your account.\nYour one-time verification code is: 739104\n\nThis code expires in 10 minutes. If this wasn\'t you, please review your security activity right away.',
+    expandable: true,
+    otpCode: '739104',
+    time: Date.now() - 2 * 60 * 1000,
+    canReply: false,
+  },
+  {
     key: 'n1',
     appName: 'WhatsApp',
     packageName: 'com.whatsapp',
     title: 'Arjun',
     text: 'Are we pushing the React project tonight?',
+    fullText: 'Are we pushing the React project tonight?',
+    expandable: false,
     time: Date.now() - 3 * 60 * 1000,
+    canReply: true,
+    replyLabel: 'Reply',
   },
   {
     key: 'n2',
     appName: 'Gmail',
     packageName: 'com.google.android.gm',
     title: 'GitHub',
-    text: 'New sign-in detected on macOS.',
+    subText: 'noreply@github.com',
+    text: 'New sign-in detected on macOS...',
+    fullText:
+      'Hey GaneshPulikanti,\n\nA new sign-in to your GitHub account was detected from macOS.\nIf this was you, you can safely ignore this email.',
+    expandable: true,
     time: Date.now() - 18 * 60 * 1000,
+    canReply: false,
   },
 ];
 
@@ -123,6 +155,7 @@ function formatDuration(sec) {
 }
 
 const TABS = [
+  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'messages', label: 'Messages', icon: MessageSquare },
   { id: 'notifications', label: 'Notifications', icon: Bell },
   { id: 'calls', label: 'Calls & Dialer', icon: Phone },
@@ -159,7 +192,15 @@ export default function App() {
   const [draft, setDraft] = useState('');
 
   const [notifications, setNotifications] = useState([]);
+  const [expandedNotifs, setExpandedNotifs] = useState({});
   const [replyDrafts, setReplyDrafts] = useState({});
+  const [mediaState, setMediaState] = useState({
+    active: false,
+    title: '',
+    artist: '',
+    appName: '',
+    isPlaying: false,
+  });
   const [calls, setCalls] = useState([]);
   const [sims, setSims] = useState([]);
   const [simPicker, setSimPicker] = useState(null); // { number, contactName }
@@ -223,7 +264,7 @@ export default function App() {
         setDeviceStatus((prev) => ({ ...prev, deviceName: s.clientInfo.deviceName }));
         if (!didInitialRoute) {
           didInitialRoute = true;
-          setTab('messages');
+          setTab('dashboard');
         }
       }
     });
@@ -339,6 +380,17 @@ export default function App() {
             notify('Phone clipboard is empty (or blocked while locked)');
           }
           break;
+        case 'media_state':
+          setMediaState({
+            active: Boolean(payload.active),
+            title: payload.title || '',
+            artist: payload.artist || '',
+            album: payload.album || '',
+            appName: payload.appName || '',
+            isPlaying: Boolean(payload.isPlaying),
+            durationMs: payload.durationMs || 0,
+          });
+          break;
         case 'server_error':
           notify(`Server error: ${payload.message}`);
           break;
@@ -395,8 +447,15 @@ export default function App() {
     setNotifications(DEMO_NOTIFS);
     setCalls(DEMO_CALLS);
     setSims(DEMO_SIMS);
+    setMediaState({
+      active: true,
+      title: 'Starboy',
+      artist: 'The Weeknd, Daft Punk',
+      appName: 'Spotify',
+      isPlaying: true,
+    });
     setSelectedAddress('VK-HDFCBK');
-    setTab('messages');
+    setTab('dashboard');
     notify('Demo mode enabled — exploring sample data');
   };
 
@@ -516,6 +575,23 @@ export default function App() {
   const handleDismissNotif = async (key) => {
     setNotifications((prev) => prev.filter((n) => n.key !== key));
     if (connected) await api.sendCommand('dismiss_notification', { key });
+  };
+
+  const toggleExpandNotif = (key) => {
+    setExpandedNotifs((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const handleMediaControl = async (action) => {
+    if (demoMode && !connected) {
+      if (action === 'play_pause') {
+        setMediaState((prev) => ({ ...prev, isPlaying: !prev.isPlaying }));
+      } else {
+        notify(`Demo media: ${action}`);
+      }
+      return;
+    }
+    const res = await api?.sendCommand('media_control', { action });
+    if (res && !res.ok) notify(res.error);
   };
 
   const handleReplyNotif = async (e, notif) => {
@@ -898,6 +974,211 @@ export default function App() {
           </div>
         )}
 
+        {tab === 'dashboard' && (
+          <div className="content scrollable">
+            <div className="dash-hero card">
+              <div className="row-sm" style={{ gap: 14 }}>
+                <div className="dash-hero-icon">
+                  <Smartphone size={22} />
+                </div>
+                <div>
+                  <div style={{ fontSize: 16, fontWeight: 700 }}>{deviceStatus.deviceName}</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    {isLive
+                      ? `${deviceStatus.batteryLevel}% ${deviceStatus.isCharging ? '· Charging' : '· Battery'} · ${deviceStatus.networkType || 'Online'}`
+                      : 'Pair your Android phone to view live SMS, calls, emails & music'}
+                  </div>
+                </div>
+              </div>
+              <div className="row-sm" style={{ flexWrap: 'wrap' }}>
+                <button
+                  className={`btn btn-sm ${phoneRinging ? 'btn-danger' : ''}`}
+                  onClick={handleToggleFindPhone}
+                  disabled={!connected}
+                >
+                  <Bell size={13} /> {phoneRinging ? 'Stop Ring' : 'Find Phone'}
+                </button>
+                <button className="btn btn-sm" onClick={() => setTab('screen')}>
+                  <MonitorSmartphone size={13} /> Screen Control
+                </button>
+              </div>
+            </div>
+
+            {mediaState.active && (
+              <div className="media-card" style={{ marginTop: 14 }}>
+                <div className="row-sm" style={{ minWidth: 0, flex: 1 }}>
+                  <div className="media-art">
+                    <Music size={18} />
+                  </div>
+                  <div style={{ minWidth: 0 }}>
+                    <div className="media-title">{mediaState.title || 'Playing media'}</div>
+                    <div className="media-sub">
+                      {[mediaState.artist, mediaState.appName].filter(Boolean).join(' · ') || 'Phone Audio'}
+                    </div>
+                  </div>
+                </div>
+                <div className="media-controls">
+                  <button className="btn btn-sm" title="Volume down" onClick={() => handleMediaControl('vol_down')}>
+                    <Volume1 size={14} />
+                  </button>
+                  <button className="btn btn-sm" title="Previous" onClick={() => handleMediaControl('prev')}>
+                    <SkipBack size={14} />
+                  </button>
+                  <button
+                    className="btn btn-primary btn-sm"
+                    title={mediaState.isPlaying ? 'Pause' : 'Play'}
+                    onClick={() => handleMediaControl('play_pause')}
+                  >
+                    {mediaState.isPlaying ? <Pause size={14} /> : <Play size={14} />}
+                  </button>
+                  <button className="btn btn-sm" title="Next" onClick={() => handleMediaControl('next')}>
+                    <SkipForward size={14} />
+                  </button>
+                  <button className="btn btn-sm" title="Volume up" onClick={() => handleMediaControl('vol_up')}>
+                    <Volume2 size={14} />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="dash-grid" style={{ marginTop: 14 }}>
+              <div className="card stack-sm">
+                <div className="device-row">
+                  <h3 style={{ fontSize: 14, display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <MessageSquare size={14} /> Recent Messages
+                  </h3>
+                  <button className="btn btn-sm" onClick={() => setTab('messages')}>View all</button>
+                </div>
+                {threads.length === 0 ? (
+                  <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>No messages synced yet.</p>
+                ) : (
+                  threads.slice(0, 4).map((t) => (
+                    <div
+                      key={t.address}
+                      className="dash-item"
+                      onClick={() => {
+                        setSelectedAddress(t.address);
+                        setTab('messages');
+                      }}
+                    >
+                      <div className="device-row">
+                        <span style={{ fontWeight: 600, fontSize: 13 }}>{t.contactName}</span>
+                        <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{formatTime(t.latest.date)}</span>
+                      </div>
+                      <div className="dash-preview">{t.latest.body}</div>
+                      {t.latest.otpCode && (
+                        <button
+                          className="otp-chip"
+                          style={{ marginTop: 4 }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleCopy(t.latest.otpCode);
+                          }}
+                        >
+                          {copiedOtp === t.latest.otpCode ? <Check size={11} /> : <Copy size={11} />}
+                          OTP {t.latest.otpCode}
+                        </button>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div className="card stack-sm">
+                <div className="device-row">
+                  <h3 style={{ fontSize: 14, display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <Phone size={14} /> Recent Calls
+                  </h3>
+                  <button className="btn btn-sm" onClick={() => setTab('calls')}>View all</button>
+                </div>
+                {calls.length === 0 ? (
+                  <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>No recent calls synced yet.</p>
+                ) : (
+                  calls.slice(0, 4).map((c) => {
+                    const Icon =
+                      c.type === 'missed'
+                        ? PhoneMissed
+                        : c.type === 'outgoing'
+                          ? PhoneOutgoing
+                          : PhoneIncoming;
+                    return (
+                      <div key={c.id} className="dash-item device-row">
+                        <div className="row-sm" style={{ minWidth: 0 }}>
+                          <Icon size={14} color={c.type === 'missed' ? '#f87171' : '#8ab4ff'} />
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontWeight: 600, fontSize: 13 }} className="dash-preview">
+                              {c.contactName || c.number}
+                            </div>
+                            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                              {c.type} · {formatTime(c.date)}
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          className="btn btn-sm btn-primary"
+                          onClick={() => handlePlaceCall(c.number, c.contactName || '')}
+                        >
+                          <Phone size={11} /> Call
+                        </button>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              <div className="card stack-sm">
+                <div className="device-row">
+                  <h3 style={{ fontSize: 14, display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <Bell size={14} /> Recent Notifications
+                  </h3>
+                  <button className="btn btn-sm" onClick={() => setTab('notifications')}>View all</button>
+                </div>
+                {notifications.length === 0 ? (
+                  <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>No active notifications.</p>
+                ) : (
+                  notifications.slice(0, 4).map((n) => {
+                    const full = n.fullText || n.text || '';
+                    const canExpand = Boolean(n.expandable || full.length > 95 || full.includes('\n'));
+                    const isOpen = Boolean(expandedNotifs[n.key]);
+                    return (
+                      <div key={n.key} className="dash-item">
+                        <div className="device-row">
+                          <span className="notif-app" style={{ margin: 0 }}>
+                            {n.appName || n.packageName} · {formatTime(n.time)}
+                          </span>
+                          {canExpand && (
+                            <button
+                              className="icon-toggle-btn"
+                              title={isOpen ? 'Collapse' : 'Expand full notification'}
+                              onClick={() => toggleExpandNotif(n.key)}
+                            >
+                              {isOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                            </button>
+                          )}
+                        </div>
+                        <div style={{ fontWeight: 600, fontSize: 13 }}>{n.title}</div>
+                        <div className={isOpen ? 'notif-full-text' : 'dash-preview'}>
+                          {isOpen ? full : (n.text || full)}
+                        </div>
+                        {n.otpCode && (
+                          <button
+                            className="otp-chip"
+                            style={{ marginTop: 4 }}
+                            onClick={() => handleCopy(n.otpCode)}
+                          >
+                            {copiedOtp === n.otpCode ? <Check size={11} /> : <Copy size={11} />}
+                            OTP {n.otpCode}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
         {tab === 'messages' && (
           <div className="content">
             <div className="messages-layout">
@@ -990,49 +1271,117 @@ export default function App() {
 
         {tab === 'notifications' && (
           <div className="content scrollable">
+            {mediaState.active && (
+              <div className="media-card" style={{ marginBottom: 14, maxWidth: 760 }}>
+                <div className="row-sm" style={{ minWidth: 0, flex: 1 }}>
+                  <div className="media-art">
+                    <Music size={18} />
+                  </div>
+                  <div style={{ minWidth: 0 }}>
+                    <div className="media-title">{mediaState.title || 'Playing media'}</div>
+                    <div className="media-sub">
+                      {[mediaState.artist, mediaState.appName].filter(Boolean).join(' · ') || 'Phone Audio'}
+                    </div>
+                  </div>
+                </div>
+                <div className="media-controls">
+                  <button className="btn btn-sm" title="Volume down" onClick={() => handleMediaControl('vol_down')}>
+                    <Volume1 size={14} />
+                  </button>
+                  <button className="btn btn-sm" title="Previous" onClick={() => handleMediaControl('prev')}>
+                    <SkipBack size={14} />
+                  </button>
+                  <button
+                    className="btn btn-primary btn-sm"
+                    title={mediaState.isPlaying ? 'Pause' : 'Play'}
+                    onClick={() => handleMediaControl('play_pause')}
+                  >
+                    {mediaState.isPlaying ? <Pause size={14} /> : <Play size={14} />}
+                  </button>
+                  <button className="btn btn-sm" title="Next" onClick={() => handleMediaControl('next')}>
+                    <SkipForward size={14} />
+                  </button>
+                  <button className="btn btn-sm" title="Volume up" onClick={() => handleMediaControl('vol_up')}>
+                    <Volume2 size={14} />
+                  </button>
+                </div>
+              </div>
+            )}
+
             {notifications.length === 0 ? (
               <div className="empty-state">
                 <Bell size={28} />
                 <h3>No Notifications</h3>
-                <p style={{ fontSize: 13 }}>Incoming WhatsApp, OTP, and app alerts will show up here live.</p>
+                <p style={{ fontSize: 13 }}>Incoming WhatsApp, Gmail OTPs, and app alerts will show up here live.</p>
               </div>
             ) : (
               <div className="notif-list">
-                {notifications.map((n) => (
-                  <div key={n.key} className="notif-card" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
-                      <div>
-                        <div className="notif-app">
-                          {n.appName || n.packageName} · {formatTime(n.time)}
+                {notifications.map((n) => {
+                  const full = n.fullText || n.text || '';
+                  const canExpand = Boolean(
+                    n.expandable || full.length > (n.text || '').length + 10 || full.includes('\n') || full.length > 95
+                  );
+                  const isOpen = Boolean(expandedNotifs[n.key]);
+                  return (
+                    <div key={n.key} className="notif-card" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div className="notif-app">
+                            {n.appName || n.packageName}
+                            {n.subText ? ` · ${n.subText}` : ''} · {formatTime(n.time)}
+                          </div>
+                          <div className="notif-title">{n.title}</div>
+                          <div className={isOpen ? 'notif-full-text' : 'notif-text-clamped'}>
+                            {isOpen ? full : (n.text || full)}
+                          </div>
+                          {n.otpCode && (
+                            <button
+                              className="otp-chip"
+                              style={{ marginTop: 8 }}
+                              onClick={() => handleCopy(n.otpCode)}
+                            >
+                              {copiedOtp === n.otpCode ? <Check size={12} /> : <Copy size={12} />}
+                              OTP {n.otpCode}
+                            </button>
+                          )}
                         </div>
-                        <div className="notif-title">{n.title}</div>
-                        <div className="notif-text">{n.text}</div>
+                        <div className="row-sm" style={{ gap: 6, flexShrink: 0 }}>
+                          {canExpand && (
+                            <button
+                              className="btn btn-sm"
+                              title={isOpen ? 'Collapse' : 'Show full message / email'}
+                              onClick={() => toggleExpandNotif(n.key)}
+                            >
+                              {isOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                            </button>
+                          )}
+                          <button className="btn btn-sm" title="Dismiss" onClick={() => handleDismissNotif(n.key)}>
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
                       </div>
-                      <button className="btn btn-sm" onClick={() => handleDismissNotif(n.key)}>
-                        <Trash2 size={13} />
-                      </button>
+                      {n.canReply && (
+                        <form className="row-sm" onSubmit={(e) => handleReplyNotif(e, n)}>
+                          <input
+                            className="input"
+                            placeholder={n.replyLabel ? `${n.replyLabel} via ${n.appName || 'app'}...` : 'Quick reply...'}
+                            value={replyDrafts[n.key] || ''}
+                            onChange={(e) =>
+                              setReplyDrafts((prev) => ({ ...prev, [n.key]: e.target.value }))
+                            }
+                          />
+                          <button
+                            className="btn btn-primary btn-sm"
+                            type="submit"
+                            disabled={!(replyDrafts[n.key] || '').trim()}
+                          >
+                            <Send size={12} /> Reply
+                          </button>
+                        </form>
+                      )}
                     </div>
-                    {n.canReply && (
-                      <form className="row-sm" onSubmit={(e) => handleReplyNotif(e, n)}>
-                        <input
-                          className="input"
-                          placeholder={n.replyLabel ? `${n.replyLabel} via ${n.appName || 'app'}...` : 'Quick reply...'}
-                          value={replyDrafts[n.key] || ''}
-                          onChange={(e) =>
-                            setReplyDrafts((prev) => ({ ...prev, [n.key]: e.target.value }))
-                          }
-                        />
-                        <button
-                          className="btn btn-primary btn-sm"
-                          type="submit"
-                          disabled={!(replyDrafts[n.key] || '').trim()}
-                        >
-                          <Send size={12} /> Reply
-                        </button>
-                      </form>
-                    )}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

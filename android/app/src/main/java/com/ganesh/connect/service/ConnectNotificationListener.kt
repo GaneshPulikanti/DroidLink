@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import com.ganesh.connect.data.Protocol
 import com.ganesh.connect.net.ConnectSocketClient
 import java.util.concurrent.ConcurrentHashMap
 
@@ -14,12 +15,14 @@ class ConnectNotificationListener : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         instance = this
+        MediaSessionHelper.start(this)
         if (ConnectSocketClient.isConnected) {
             pushActiveNotifications()
         }
     }
 
     override fun onListenerDisconnected() {
+        MediaSessionHelper.stop()
         if (instance === this) instance = null
         super.onListenerDisconnected()
     }
@@ -60,16 +63,43 @@ class ConnectNotificationListener : NotificationListenerService() {
 
         val extras = n.extras ?: return
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
-        val text = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim()
-            ?.takeIf { it.isNotEmpty() }
-            ?: extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim()
-            ?.takeIf { it.isNotEmpty() }
-            ?: extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
-                ?.joinToString("\n") { it?.toString().orEmpty() }
-                ?.trim()
-                .orEmpty()
+        val shortText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim().orEmpty()
+        val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim().orEmpty()
+        val textLines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+            ?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
+            ?.joinToString("\n")
+            .orEmpty()
 
-        if (title.isBlank() && text.isBlank()) return
+        // Extract MessagingStyle conversation lines when available (WhatsApp, Gmail, Telegram)
+        val styleMessages = try {
+            @Suppress("DEPRECATION")
+            val msgs = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+            msgs?.mapNotNull { p ->
+                val b = p as? Bundle ?: return@mapNotNull null
+                val sender = b.getCharSequence("sender")?.toString()?.trim().orEmpty()
+                val body = b.getCharSequence("text")?.toString()?.trim().orEmpty()
+                when {
+                    body.isEmpty() -> null
+                    sender.isNotEmpty() && sender != title -> "$sender: $body"
+                    else -> body
+                }
+            }?.joinToString("\n").orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+
+        // Preview text (compact) + full expanded text (for down-arrow chevron in Mac UI)
+        val fullText = listOf(bigText, styleMessages, textLines, shortText)
+            .filter { it.isNotBlank() }
+            .maxByOrNull { it.length }
+            .orEmpty()
+        val previewText = shortText.ifBlank { fullText }
+
+        if (title.isBlank() && fullText.isBlank()) return
+
+        // Extract OTP codes from full email/notification content too (e.g. Gmail OTPs!)
+        val otpCode = Protocol.extractOtp("$title\n$fullText")
 
         val appName = try {
             val appInfo = packageManager.getApplicationInfo(sbn.packageName, 0)
@@ -86,6 +116,10 @@ class ConnectNotificationListener : NotificationListenerService() {
             replyActions.remove(sbn.key)
         }
 
+        val isExpandable = fullText.length > previewText.length + 12 ||
+            fullText.contains("\n") ||
+            fullText.length > 95
+
         ConnectSocketClient.send(
             "notification_posted",
             mapOf(
@@ -93,12 +127,18 @@ class ConnectNotificationListener : NotificationListenerService() {
                 "appName" to appName,
                 "packageName" to sbn.packageName,
                 "title" to title,
-                "text" to text,
+                "subText" to subText,
+                "text" to previewText,
+                "fullText" to fullText,
+                "expandable" to isExpandable,
+                "otpCode" to (otpCode ?: ""),
                 "time" to sbn.postTime,
                 "canReply" to (replyEntry != null),
                 "replyLabel" to (replyEntry?.remoteInput?.label?.toString() ?: "Reply")
             )
         )
+
+        val text = fullText
 
         // Android 13 hides phone numbers from TelephonyCallback; Dialer's CATEGORY_CALL
         // notification gives us the real caller name/number immediately.
