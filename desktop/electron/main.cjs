@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, Notification, clipboard } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, Notification, clipboard } = require('electron');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -80,6 +80,43 @@ function createWindow() {
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
+
+  // Guarantee Cmd+R / Cmd+Shift+R reload cleanly even when focused inside inputs or canvas
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (input.type === 'keyDown' && (input.meta || input.control) && input.key.toLowerCase() === 'r') {
+      event.preventDefault();
+      if (input.shift) {
+        mainWindow.webContents.reloadIgnoringCache();
+      } else {
+        mainWindow.webContents.reload();
+      }
+    }
+  });
+}
+
+function installAppMenu() {
+  const template = [
+    ...(process.platform === 'darwin'
+      ? [{ label: 'DroidLink', submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' }] }]
+      : []),
+    { role: 'editMenu' },
+    {
+      label: 'View',
+      submenu: [
+        { role: 'reload' },
+        { role: 'forceReload' },
+        { role: 'toggleDevTools' },
+        { type: 'separator' },
+        { role: 'resetZoom' },
+        { role: 'zoomIn' },
+        { role: 'zoomOut' },
+        { type: 'separator' },
+        { role: 'togglefullscreen' },
+      ],
+    },
+    { role: 'windowMenu' },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
 function emitToRenderer(channel, data) {
@@ -136,6 +173,7 @@ app.whenReady().then(() => {
   });
 
   wsServer.start();
+  installAppMenu();
   createWindow();
 
   // IPC Handlers — strictly scoped bridge between React UI and WebSocket
