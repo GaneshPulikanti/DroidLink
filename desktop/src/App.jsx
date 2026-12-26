@@ -262,8 +262,12 @@ export default function App() {
       setClientInfo(s.clientInfo);
       setPairing(s.pairing);
       setScrcpyRunning(Boolean(s.scrcpyRunning));
-      if (s.connected && s.clientInfo?.deviceName) {
-        setDeviceStatus((prev) => ({ ...prev, deviceName: s.clientInfo.deviceName }));
+      if (s.connected) {
+        if (s.clientInfo?.deviceName) {
+          setDeviceStatus((prev) => ({ ...prev, deviceName: s.clientInfo.deviceName }));
+        }
+        // Re-sync messages, call logs, notifications & media on every renderer load / Cmd+R
+        api.sendCommand('request_sync', {});
         if (!didInitialRoute) {
           didInitialRoute = true;
           setTab('dashboard');
@@ -1020,6 +1024,16 @@ export default function App() {
                 </div>
               </div>
               <div className="row-sm" style={{ flexWrap: 'wrap' }}>
+                <button
+                  className="btn btn-sm"
+                  onClick={() => {
+                    api?.sendCommand('request_sync', {});
+                    notify('Syncing phone data...');
+                  }}
+                  disabled={!connected}
+                >
+                  <RefreshCw size={13} /> Sync
+                </button>
                 <button
                   className={`btn btn-sm ${phoneRinging ? 'btn-danger' : ''}`}
                   onClick={handleToggleFindPhone}
