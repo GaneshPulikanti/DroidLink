@@ -3,6 +3,7 @@ package com.ganesh.connect.service
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -24,6 +25,7 @@ import android.telephony.SubscriptionManager
 import android.telephony.TelephonyCallback
 import android.telephony.TelephonyManager
 import androidx.core.app.NotificationCompat
+import com.ganesh.connect.ScreenCaptureRequestActivity
 import com.ganesh.connect.data.PairingStore
 import com.ganesh.connect.net.ConnectSocketClient
 import com.google.gson.JsonObject
@@ -83,6 +85,84 @@ class ConnectForegroundService : Service() {
                 val key = payload.get("key")?.asString ?: return
                 ConnectNotificationListener.instance?.dismissRemote(key)
             }
+            "start_screen_share" -> requestScreenShareFromMac()
+            "stop_screen_share" -> ScreenMirrorService.stop(this)
+            "screen_input" -> handleScreenInput(payload)
+        }
+    }
+
+    private fun requestScreenShareFromMac() {
+        if (ScreenMirrorService.isRunning) {
+            ConnectSocketClient.send(
+                "screen_status",
+                mapOf(
+                    "active" to true,
+                    "touchEnabled" to RemoteControlAccessibilityService.isEnabled(this),
+                    "reason" to "already_running"
+                )
+            )
+            return
+        }
+        val promptIntent = ScreenCaptureRequestActivity.createIntent(this)
+        // Post a high-priority tap notification so it always works even when background launches are blocked
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        val channel = NotificationChannel(
+            "droidlink_screen_prompt",
+            "DroidLink Screen Share Request",
+            NotificationManager.IMPORTANCE_HIGH
+        )
+        nm.createNotificationChannel(channel)
+        val pi = PendingIntent.getActivity(
+            this,
+            203,
+            promptIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notif = NotificationCompat.Builder(this, "droidlink_screen_prompt")
+            .setContentTitle("DroidLink — Screen Share Requested")
+            .setContentText("Tap to share your phone screen with your Mac (no Developer Options needed)")
+            .setSmallIcon(android.R.drawable.ic_menu_view)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+            .build()
+        nm.notify(203, notif)
+        try {
+            startActivity(promptIntent)
+        } catch (_: Exception) {
+            // User can tap the notification posted above
+        }
+    }
+
+    private fun handleScreenInput(payload: JsonObject) {
+        val svc = RemoteControlAccessibilityService.instance
+        if (svc == null) {
+            ConnectSocketClient.send(
+                "screen_status",
+                mapOf(
+                    "active" to ScreenMirrorService.isRunning,
+                    "touchEnabled" to false,
+                    "reason" to "accessibility_disabled"
+                )
+            )
+            return
+        }
+        val action = payload.get("action")?.asString ?: return
+        when (action) {
+            "tap" -> {
+                val x = payload.get("x")?.asFloat ?: return
+                val y = payload.get("y")?.asFloat ?: return
+                svc.performTap(x, y)
+            }
+            "swipe" -> {
+                val x1 = payload.get("x1")?.asFloat ?: return
+                val y1 = payload.get("y1")?.asFloat ?: return
+                val x2 = payload.get("x2")?.asFloat ?: return
+                val y2 = payload.get("y2")?.asFloat ?: return
+                val dur = if (payload.has("durationMs")) payload.get("durationMs").asLong else 260L
+                svc.performSwipe(x1, y1, x2, y2, dur)
+            }
+            "back", "home", "recents" -> svc.performNavAction(action)
         }
     }
 
@@ -93,6 +173,14 @@ class ConnectForegroundService : Service() {
             ConnectSocketClient.send("sim_list", mapOf("sims" to PhoneDataHelper.getActiveSims(this)))
             ConnectSocketClient.send("sms_list", mapOf("messages" to PhoneDataHelper.readRecentSms(this)))
             ConnectSocketClient.send("call_log", mapOf("calls" to PhoneDataHelper.readRecentCalls(this)))
+            ConnectSocketClient.send(
+                "screen_status",
+                mapOf(
+                    "active" to ScreenMirrorService.isRunning,
+                    "touchEnabled" to RemoteControlAccessibilityService.isEnabled(this),
+                    "reason" to "sync"
+                )
+            )
             ConnectNotificationListener.instance?.pushActiveNotifications()
         }.start()
     }

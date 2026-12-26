@@ -177,6 +177,13 @@ export default function App() {
   const [turnScreenOff, setTurnScreenOff] = useState(true);
   const [scrcpyRunning, setScrcpyRunning] = useState(false);
 
+  // Native MediaProjection screen mirroring (no Developer Options / no adb)
+  const [mirrorActive, setMirrorActive] = useState(false);
+  const [mirrorTouchEnabled, setMirrorTouchEnabled] = useState(false);
+  const [mirrorFrame, setMirrorFrame] = useState('');
+  const [mirrorMeta, setMirrorMeta] = useState({ width: 0, height: 0, fps: 0 });
+  const dragStartRef = useRef(null);
+
   const [toast, setToast] = useState('');
   const [copiedOtp, setCopiedOtp] = useState('');
 
@@ -273,6 +280,29 @@ export default function App() {
         case 'call_log':
           if (Array.isArray(payload.calls)) {
             setCalls(payload.calls);
+          }
+          break;
+        case 'screen_status':
+          setMirrorActive(Boolean(payload.active));
+          if (typeof payload.touchEnabled === 'boolean') {
+            setMirrorTouchEnabled(payload.touchEnabled);
+          }
+          if (!payload.active) {
+            setMirrorMeta((prev) => ({ ...prev, fps: 0 }));
+            if (payload.reason === 'canceled' || payload.reason === 'permission_denied') {
+              notify('Screen share canceled on phone');
+            }
+          }
+          break;
+        case 'screen_frame':
+          if (payload.jpeg) {
+            setMirrorActive(true);
+            setMirrorFrame(`data:image/jpeg;base64,${payload.jpeg}`);
+            setMirrorMeta({
+              width: payload.width || 0,
+              height: payload.height || 0,
+              fps: payload.fps || 0,
+            });
           }
           break;
         case 'action_ack':
@@ -532,6 +562,72 @@ export default function App() {
     notify('Screen mirror stopped');
   };
 
+  const handleStartNativeMirror = async () => {
+    if (!connected) {
+      notify('Connect your phone first');
+      setTab('pair');
+      return;
+    }
+    setTab('screen');
+    const res = await api.sendCommand('start_screen_share', {});
+    if (!res.ok) {
+      notify(res.error);
+    } else {
+      notify('Check your phone and tap "Start now" to mirror (no Developer Options!)');
+    }
+  };
+
+  const handleStopNativeMirror = async () => {
+    const res = await api.sendCommand('stop_screen_share', {});
+    if (res.ok) {
+      setMirrorActive(false);
+      notify('Screen mirror stopped');
+    }
+  };
+
+  const sendScreenInput = async (payload) => {
+    if (!connected || !mirrorTouchEnabled) return;
+    await api.sendCommand('screen_input', payload);
+  };
+
+  const getNormalizedPoint = (e) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    return {
+      x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
+      y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
+    };
+  };
+
+  const handleMirrorPointerDown = (e) => {
+    if (!mirrorActive || !mirrorTouchEnabled) return;
+    const pt = getNormalizedPoint(e);
+    if (!pt) return;
+    dragStartRef.current = { ...pt, t: Date.now() };
+  };
+
+  const handleMirrorPointerUp = (e) => {
+    const start = dragStartRef.current;
+    dragStartRef.current = null;
+    if (!start || !mirrorActive || !mirrorTouchEnabled) return;
+    const end = getNormalizedPoint(e);
+    if (!end) return;
+    const dist = Math.hypot(end.x - start.x, end.y - start.y);
+    if (dist < 0.025) {
+      sendScreenInput({ action: 'tap', x: end.x, y: end.y });
+    } else {
+      const durationMs = Math.max(100, Math.min(900, Date.now() - start.t));
+      sendScreenInput({
+        action: 'swipe',
+        x1: start.x,
+        y1: start.y,
+        x2: end.x,
+        y2: end.y,
+        durationMs,
+      });
+    }
+  };
+
   const qrHost = selectedHost || pairing?.host || '';
   const qrPayload = pairing
     ? JSON.stringify({
@@ -667,9 +763,12 @@ export default function App() {
                 Simulate Call
               </button>
             )}
-            <button className="btn btn-primary btn-sm" onClick={handleLaunchScrcpy}>
+            <button
+              className="btn btn-primary btn-sm"
+              onClick={() => (mirrorActive ? setTab('screen') : handleStartNativeMirror())}
+            >
               <MonitorSmartphone size={13} />
-              {scrcpyRunning ? 'Mirror Active' : 'Open Phone Screen'}
+              {mirrorActive ? 'Mirror Live' : 'Open Phone Screen'}
             </button>
           </div>
         </header>
@@ -933,81 +1032,159 @@ export default function App() {
 
         {tab === 'screen' && (
           <div className="content scrollable">
-            <div className="screen-grid">
-              <div className="card stack-sm">
-                <h3 style={{ fontSize: 15 }}>Live Screen Control (scrcpy)</h3>
-                <p style={{ fontSize: 13, color: 'var(--text-muted)', lineHeight: 1.5 }}>
-                  Mirrors your Oppo F19 Pro / Android screen onto your Mac with near-zero lag and full mouse &amp;
-                  keyboard control.
-                </p>
-                <div className="kv-row">
-                  <span>adb</span>
-                  <span className={tools.adb ? 'pill-ok' : 'pill-warn'}>
-                    {tools.adb ? 'Installed' : 'Missing'}
+            <div className="mirror-layout">
+              <div className="card mirror-viewer-card">
+                <div className="device-row" style={{ width: '100%' }}>
+                  <div className="row-sm">
+                    <h3 style={{ fontSize: 15 }}>Native Phone Screen</h3>
+                    <span className={mirrorActive ? 'pill-ok' : 'pill-muted'}>
+                      {mirrorActive
+                        ? `LIVE${mirrorMeta.fps ? ` · ${mirrorMeta.fps} FPS` : ''}`
+                        : 'Idle'}
+                    </span>
+                  </div>
+                  <span className={mirrorTouchEnabled ? 'pill-ok' : 'pill-warn'}>
+                    {mirrorTouchEnabled ? 'Touch Control: ON' : 'View-Only'}
                   </span>
                 </div>
-                <div className="kv-row">
-                  <span>scrcpy</span>
-                  <span className={tools.scrcpy ? 'pill-ok' : 'pill-warn'}>
-                    {tools.scrcpy ? 'Installed' : 'Not installed'}
-                  </span>
+
+                <div className="mirror-stage">
+                  {mirrorFrame ? (
+                    <img
+                      src={mirrorFrame}
+                      alt="Live Android screen"
+                      className={`mirror-image ${mirrorTouchEnabled ? 'mirror-interactive' : ''}`}
+                      draggable={false}
+                      onPointerDown={handleMirrorPointerDown}
+                      onPointerUp={handleMirrorPointerUp}
+                      onPointerCancel={() => {
+                        dragStartRef.current = null;
+                      }}
+                    />
+                  ) : (
+                    <div className="mirror-empty">
+                      <MonitorSmartphone size={36} style={{ opacity: 0.45 }} />
+                      <div style={{ fontWeight: 600, fontSize: 14 }}>No Developer Options Needed</div>
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)', maxWidth: 240 }}>
+                        Click <strong>Start Mirror</strong> below (or tap <strong>Share Screen to Mac</strong> on your phone).
+                      </div>
+                    </div>
+                  )}
                 </div>
-                {!tools.scrcpy && (
-                  <div className="code-line">brew install scrcpy</div>
-                )}
-                <label className="row-sm" style={{ fontSize: 13, cursor: 'pointer', marginTop: 4 }}>
-                  <input
-                    type="checkbox"
-                    checked={turnScreenOff}
-                    onChange={(e) => setTurnScreenOff(e.target.checked)}
-                  />
-                  <span>Turn phone screen OFF while mirroring (<code>-S</code>)</span>
-                </label>
-                <div className="row-sm" style={{ marginTop: 6 }}>
-                  <button className="btn btn-primary" style={{ flex: 1 }} onClick={handleLaunchScrcpy}>
-                    <MonitorSmartphone size={14} />
-                    {scrcpyRunning ? 'Mirror Running' : 'Launch Phone Screen'}
+
+                <div className="mirror-nav-bar">
+                  <button
+                    className="btn btn-sm"
+                    disabled={!mirrorActive || !mirrorTouchEnabled}
+                    onClick={() => sendScreenInput({ action: 'back' })}
+                  >
+                    Back
                   </button>
-                  {scrcpyRunning && (
-                    <button className="btn btn-danger" onClick={handleStopScrcpy}>
-                      Stop
+                  <button
+                    className="btn btn-sm"
+                    disabled={!mirrorActive || !mirrorTouchEnabled}
+                    onClick={() => sendScreenInput({ action: 'home' })}
+                  >
+                    Home
+                  </button>
+                  <button
+                    className="btn btn-sm"
+                    disabled={!mirrorActive || !mirrorTouchEnabled}
+                    onClick={() => sendScreenInput({ action: 'recents' })}
+                  >
+                    Recents
+                  </button>
+                </div>
+
+                <div className="row-sm" style={{ width: '100%' }}>
+                  {mirrorActive ? (
+                    <button className="btn btn-danger" style={{ flex: 1 }} onClick={handleStopNativeMirror}>
+                      Stop Mirror
+                    </button>
+                  ) : (
+                    <button className="btn btn-primary" style={{ flex: 1 }} onClick={handleStartNativeMirror}>
+                      <MonitorSmartphone size={14} /> Start Mirror (No Wireless Debugging)
                     </button>
                   )}
                 </div>
-                <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
-                  Shortcuts: <strong>Left Cmd + O</strong> (screen off) · <strong>Left Cmd + Shift + O</strong>{' '}
-                  (screen on)
-                </div>
+
+                {!mirrorTouchEnabled && (
+                  <div style={{ fontSize: 11.5, color: 'var(--text-muted)', textAlign: 'center', lineHeight: 1.45 }}>
+                    Want to click &amp; swipe from your Mac? Turn ON <strong>Remote Touch Control</strong> inside DroidLink&apos;s SETUP card on your phone.
+                  </div>
+                )}
               </div>
 
-              <div className="card stack-sm">
-                <div className="device-row">
-                  <h3 style={{ fontSize: 15 }}>Wireless Debugging</h3>
-                  <button className="btn btn-sm" onClick={handleAdbDiscover}>
-                    <RefreshCw size={12} /> Auto-Find Phone
-                  </button>
+              <div className="stack-sm">
+                <div className="card stack-sm">
+                  <h3 style={{ fontSize: 15 }}>How Native Mirroring Works</h3>
+                  <p style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                    Uses Android&apos;s built-in <strong>MediaProjection</strong> over your encrypted DroidLink connection — works over Wi-Fi and Tailscale with <strong>Developer Options permanently OFF</strong> (safe for banking &amp; UPI apps).
+                  </p>
+                  <div className="kv-row">
+                    <span>Developer Options</span>
+                    <span className="pill-ok">Not required</span>
+                  </div>
+                  <div className="kv-row">
+                    <span>Resolution</span>
+                    <span className="mono">
+                      {mirrorMeta.width && mirrorMeta.height ? `${mirrorMeta.width}×${mirrorMeta.height}` : 'Auto (max 720p)'}
+                    </span>
+                  </div>
                 </div>
-                <p style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.45 }}>
-                  On Android: <strong>Developer Options → Wireless Debugging</strong>. Click <strong>Auto-Find</strong>{' '}
-                  to fill the IP &amp; port automatically.
-                </p>
-                <form className="row-sm" onSubmit={handleAdbConnect}>
-                  <input
-                    className="input"
-                    placeholder="Connect IP:PORT (e.g. 192.168.1.3:44855)"
-                    value={adbEndpoint}
-                    onChange={(e) => setAdbEndpoint(e.target.value)}
-                  />
-                  <button className="btn" type="submit">Connect</button>
-                </form>
-                {adbStatus && (
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{adbStatus}</div>
-                )}
 
-                <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, marginTop: 4 }} className="stack-sm">
-                  <div style={{ fontSize: 12, fontWeight: 600 }}>First-Time Pairing (6-digit code)</div>
-                  <form className="stack-sm" onSubmit={handleAdbPair}>
-                    <div className="row-sm">
+                <div className="card stack-sm">
+                  <h3 style={{ fontSize: 14 }}>Optional: scrcpy (Developer Options / USB)</h3>
+                  <p style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.45 }}>
+                    Ultra-low-latency mirror with screen-off mode (<code>-S</code>). Requires Wireless Debugging or USB.
+                  </p>
+                  <div className="kv-row">
+                    <span>adb / scrcpy</span>
+                    <span className={tools.adb && tools.scrcpy ? 'pill-ok' : 'pill-warn'}>
+                      {tools.adb && tools.scrcpy ? 'Ready' : 'Missing'}
+                    </span>
+                  </div>
+                  <label className="row-sm" style={{ fontSize: 12.5, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={turnScreenOff}
+                      onChange={(e) => setTurnScreenOff(e.target.checked)}
+                    />
+                    <span>Turn phone screen OFF while mirroring (<code>-S</code>)</span>
+                  </label>
+                  <div className="row-sm">
+                    <button className="btn btn-sm" style={{ flex: 1 }} onClick={handleLaunchScrcpy}>
+                      <MonitorSmartphone size={13} />
+                      {scrcpyRunning ? 'scrcpy Running' : 'Launch scrcpy'}
+                    </button>
+                    {scrcpyRunning && (
+                      <button className="btn btn-danger btn-sm" onClick={handleStopScrcpy}>
+                        Stop
+                      </button>
+                    )}
+                  </div>
+                  <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, marginTop: 4 }} className="stack-sm">
+                    <div className="device-row">
+                      <span style={{ fontSize: 12, fontWeight: 600 }}>Wireless Debugging</span>
+                      <button className="btn btn-sm" onClick={handleAdbDiscover}>
+                        <RefreshCw size={12} /> Auto-Find
+                      </button>
+                    </div>
+                    <form className="row-sm" onSubmit={handleAdbConnect}>
+                      <input
+                        className="input"
+                        placeholder="Connect IP:PORT (e.g. 192.168.1.3:44855)"
+                        value={adbEndpoint}
+                        onChange={(e) => setAdbEndpoint(e.target.value)}
+                      />
+                      <button className="btn btn-sm" type="submit">Connect</button>
+                    </form>
+                    {adbStatus && (
+                      <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{adbStatus}</div>
+                    )}
+                    <form className="stack-sm" onSubmit={handleAdbPair}>
+                      <div style={{ fontSize: 11.5, fontWeight: 600 }}>First-Time Pairing (6-digit code)</div>
+                      <div className="row-sm">
                       <input
                         className="input"
                         placeholder="Pairing IP:PORT"
@@ -1045,6 +1222,7 @@ export default function App() {
                 <div className="note-box">
                   Works away from home too when both your Mac and Android phone are signed into{' '}
                   <strong>Tailscale</strong> (free private VPN).
+                </div>
                 </div>
               </div>
             </div>

@@ -125,6 +125,8 @@ object ConnectSocketClient {
         webSocket?.send(json)
     }
 
+    fun queuedBytes(): Long = webSocket?.queueSize() ?: 0L
+
     fun disconnect() {
         manualDisconnect = true
         handler.removeCallbacksAndMessages(null)

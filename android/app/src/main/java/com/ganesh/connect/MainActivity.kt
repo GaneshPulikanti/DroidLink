@@ -74,6 +74,8 @@ import com.ganesh.connect.data.Protocol
 import com.ganesh.connect.data.QrImageDecoder
 import com.ganesh.connect.net.ConnectSocketClient
 import com.ganesh.connect.service.ConnectForegroundService
+import com.ganesh.connect.service.RemoteControlAccessibilityService
+import com.ganesh.connect.service.ScreenMirrorService
 import com.ganesh.connect.ui.DroidLinkSplashOverlay
 import com.ganesh.connect.ui.FoxInk
 import com.ganesh.connect.ui.FoxMascot
@@ -193,6 +195,8 @@ private fun ConnectFoxApp(
     var corePermsOk by remember { mutableStateOf(areCorePermissionsGranted(context)) }
     var notifAccessOk by remember { mutableStateOf(isNotifListenerEnabled(context)) }
     var batteryOk by remember { mutableStateOf(isBatteryUnrestricted(context)) }
+    var touchControlOk by remember { mutableStateOf(RemoteControlAccessibilityService.isEnabled(context)) }
+    var mirrorActive by remember { mutableStateOf(ScreenMirrorService.isRunning) }
 
     // Refresh live checkmarks whenever the user returns from Settings
     DisposableEffect(lifecycleOwner) {
@@ -201,12 +205,20 @@ private fun ConnectFoxApp(
                 corePermsOk = areCorePermissionsGranted(context)
                 notifAccessOk = isNotifListenerEnabled(context)
                 batteryOk = isBatteryUnrestricted(context)
+                touchControlOk = RemoteControlAccessibilityService.isEnabled(context)
+                mirrorActive = ScreenMirrorService.isRunning
                 connected = ConnectSocketClient.isConnected
                 status = ConnectSocketClient.statusText
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    DisposableEffect(Unit) {
+        val listener: (Boolean) -> Unit = { active -> mirrorActive = active }
+        ScreenMirrorService.addStateListener(listener)
+        onDispose { ScreenMirrorService.removeStateListener(listener) }
     }
 
     DisposableEffect(Unit) {
@@ -433,6 +445,14 @@ private fun ConnectFoxApp(
                             checked = batteryOk,
                             onClick = onIgnoreBattery
                         )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        ChecklistRow(
+                            label = "Remote Touch Control",
+                            checked = touchControlOk,
+                            onClick = {
+                                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                            }
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
@@ -484,6 +504,36 @@ private fun ConnectFoxApp(
                                         fontSize = 12.sp
                                     )
                                 }
+                            }
+                        }
+                        if (connected) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(40.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (mirrorActive) Color(0xFFFDE4E1) else Color(0xFFFFEFE3))
+                                    .border(
+                                        1.dp,
+                                        if (mirrorActive) Color(0xFFE7958A) else FoxOrange.copy(alpha = 0.45f),
+                                        RoundedCornerShape(14.dp)
+                                    )
+                                    .clickable {
+                                        if (mirrorActive) {
+                                            ScreenMirrorService.stop(context)
+                                        } else {
+                                            context.startActivity(ScreenCaptureRequestActivity.createIntent(context))
+                                        }
+                                    }
+                            ) {
+                                Text(
+                                    text = if (mirrorActive) "Stop Screen Share" else "Share Screen to Mac",
+                                    color = if (mirrorActive) Color(0xFFA83324) else FoxOrange,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
                     }

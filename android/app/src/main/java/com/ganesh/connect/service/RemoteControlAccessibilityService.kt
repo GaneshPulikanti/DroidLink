@@ -1,0 +1,122 @@
+package com.ganesh.connect.service
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.content.ComponentName
+import android.content.Context
+import android.graphics.Path
+import android.os.Build
+import android.provider.Settings
+import android.util.DisplayMetrics
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
+import com.ganesh.connect.net.ConnectSocketClient
+
+/**
+ * Optional AccessibilityService allowing DroidLink on Mac to send taps, swipes,
+ * and Back/Home/Recents actions WITHOUT Developer Options or adb.
+ * Strictly gesture-only — does not read screen text or passwords.
+ */
+class RemoteControlAccessibilityService : AccessibilityService() {
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        instance = this
+        notifyTouchStatus(true)
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        // Intentionally empty — we only perform requested gestures & global nav actions
+    }
+
+    override fun onInterrupt() {
+        // Nothing to clean up
+    }
+
+    override fun onDestroy() {
+        if (instance === this) {
+            instance = null
+            notifyTouchStatus(false)
+        }
+        super.onDestroy()
+    }
+
+    fun performTap(normX: Float, normY: Float): Boolean {
+        val (w, h) = getRealScreenSize()
+        val x = (normX.coerceIn(0f, 1f) * w)
+        val y = (normY.coerceIn(0f, 1f) * h)
+        val path = Path().apply { moveTo(x, y) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, 55L))
+            .build()
+        return dispatchGesture(gesture, null, null)
+    }
+
+    fun performSwipe(normX1: Float, normY1: Float, normX2: Float, normY2: Float, durationMs: Long): Boolean {
+        val (w, h) = getRealScreenSize()
+        val x1 = normX1.coerceIn(0f, 1f) * w
+        val y1 = normY1.coerceIn(0f, 1f) * h
+        val x2 = normX2.coerceIn(0f, 1f) * w
+        val y2 = normY2.coerceIn(0f, 1f) * h
+        val path = Path().apply {
+            moveTo(x1, y1)
+            lineTo(x2, y2)
+        }
+        val dur = durationMs.coerceIn(80L, 1200L)
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, dur))
+            .build()
+        return dispatchGesture(gesture, null, null)
+    }
+
+    fun performNavAction(action: String): Boolean {
+        return when (action) {
+            "back" -> performGlobalAction(GLOBAL_ACTION_BACK)
+            "home" -> performGlobalAction(GLOBAL_ACTION_HOME)
+            "recents" -> performGlobalAction(GLOBAL_ACTION_RECENTS)
+            else -> false
+        }
+    }
+
+    private fun getRealScreenSize(): Pair<Float, Float> {
+        val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val b = wm.currentWindowMetrics.bounds
+            b.width().toFloat() to b.height().toFloat()
+        } else {
+            val dm = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            wm.defaultDisplay.getRealMetrics(dm)
+            dm.widthPixels.toFloat() to dm.heightPixels.toFloat()
+        }
+    }
+
+    private fun notifyTouchStatus(enabled: Boolean) {
+        if (ConnectSocketClient.isConnected) {
+            ConnectSocketClient.send(
+                "screen_status",
+                mapOf(
+                    "active" to ScreenMirrorService.isRunning,
+                    "touchEnabled" to enabled,
+                    "reason" to "touch_status"
+                )
+            )
+        }
+    }
+
+    companion object {
+        @Volatile
+        var instance: RemoteControlAccessibilityService? = null
+            private set
+
+        fun isEnabled(context: Context): Boolean {
+            if (instance != null) return true
+            val enabled = Settings.Secure.getString(
+                context.contentResolver,
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            ) ?: return false
+            val expected = ComponentName(context, RemoteControlAccessibilityService::class.java).flattenToString()
+            return enabled.contains(expected, ignoreCase = true)
+        }
+    }
+}

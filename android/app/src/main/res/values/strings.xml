@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_service_description">Allows DroidLink on your Mac to perform taps, swipes, and Back/Home/Recents buttons during screen mirroring without Developer Options. Does not read passwords or screen text.</string>
+</resources>
