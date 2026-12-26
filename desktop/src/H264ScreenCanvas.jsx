@@ -4,7 +4,6 @@ import { MonitorSmartphone } from 'lucide-react';
 const MAGIC = 0xd1;
 const TYPE_CONFIG = 0x01;
 const TYPE_KEYFRAME = 0x02;
-const TYPE_DELTA = 0x03;
 const HEADER_SIZE = 12;
 
 /**
@@ -26,7 +25,12 @@ function extractAvcCodecFromAnnexB(data) {
   return null;
 }
 
-export default function H264ScreenCanvas({
+/**
+ * Isolated, memoized hardware WebCodecs H.264 canvas player.
+ * Never triggers parent React re-renders per frame or per second — video renders
+ * directly onto the GPU-backed <canvas> while FPS/size updates stay throttled & shallow-checked.
+ */
+const H264ScreenCanvas = React.memo(function H264ScreenCanvas({
   api,
   active,
   touchEnabled,
@@ -37,36 +41,73 @@ export default function H264ScreenCanvas({
   onNotify,
 }) {
   const canvasRef = useRef(null);
+  const ctxRef = useRef(null);
   const decoderRef = useRef(null);
   const configuredCodecRef = useRef('');
   const configuredSizeRef = useRef({ w: 0, h: 0 });
   const waitingForKeyRef = useRef(true);
   const cachedSpsRef = useRef(null);
   const dragStartRef = useRef(null);
+
+  // Refs keep callbacks fresh without ever re-subscribing or re-rendering
+  const activeRef = useRef(active);
+  const touchEnabledRef = useRef(touchEnabled);
+  const onMetaRef = useRef(onMeta);
+  const onActiveChangeRef = useRef(onActiveChange);
+  const onInputRef = useRef(onInput);
+  const onRequestKeyframeRef = useRef(onRequestKeyframe);
+  const onNotifyRef = useRef(onNotify);
+
+  const hasFrameRef = useRef(false);
+  const activeNotifiedRef = useRef(false);
+  const lastMetaRef = useRef({ width: 0, height: 0, fps: 0 });
+  const lastKeyframeReqRef = useRef(0);
+
   const [hasFrame, setHasFrame] = useState(false);
   const [ripples, setRipples] = useState([]);
   const [supported] = useState(() => typeof window !== 'undefined' && 'VideoDecoder' in window);
 
-  const spawnRipple = (normX, normY) => {
-    const id = `${Date.now()}-${Math.random()}`;
-    setRipples((prev) => [...prev.slice(-4), { id, x: normX * 100, y: normY * 100 }]);
-    setTimeout(() => {
-      setRipples((prev) => prev.filter((r) => r.id !== id));
-    }, 340);
-  };
-
   useEffect(() => {
+    activeRef.current = active;
     if (!active) {
       waitingForKeyRef.current = true;
+      activeNotifiedRef.current = false;
     }
   }, [active]);
+
+  useEffect(() => {
+    touchEnabledRef.current = touchEnabled;
+  }, [touchEnabled]);
+
+  useEffect(() => {
+    onMetaRef.current = onMeta;
+    onActiveChangeRef.current = onActiveChange;
+    onInputRef.current = onInput;
+    onRequestKeyframeRef.current = onRequestKeyframe;
+    onNotifyRef.current = onNotify;
+  });
+
+  const spawnRipple = (normX, normY) => {
+    const id = `${Date.now()}-${Math.random()}`;
+    setRipples((prev) => [...prev.slice(-3), { id, x: normX * 100, y: normY * 100 }]);
+    setTimeout(() => {
+      setRipples((prev) => prev.filter((r) => r.id !== id));
+    }, 320);
+  };
 
   useEffect(() => {
     if (!api?.onVideoFrame || !supported) return undefined;
 
     let decodedFrames = 0;
     let fpsTimerStart = performance.now();
-    let lastMetaPush = 0;
+
+    const safeRequestKeyframe = () => {
+      const now = performance.now();
+      if (now - lastKeyframeReqRef.current > 800) {
+        lastKeyframeReqRef.current = now;
+        onRequestKeyframeRef.current?.();
+      }
+    };
 
     const resetDecoder = () => {
       try {
@@ -101,10 +142,17 @@ export default function H264ScreenCanvas({
               if (canvas.width !== fw || canvas.height !== fh) {
                 canvas.width = fw;
                 canvas.height = fh;
+                ctxRef.current = canvas.getContext('2d', { desynchronized: true, alpha: false });
               }
-              const ctx = canvas.getContext('2d', { desynchronized: true, alpha: false });
+              const ctx =
+                ctxRef.current ||
+                (ctxRef.current = canvas.getContext('2d', { desynchronized: true, alpha: false }));
               if (ctx) ctx.drawImage(frame, 0, 0, fw, fh);
-              setHasFrame(true);
+
+              if (!hasFrameRef.current) {
+                hasFrameRef.current = true;
+                setHasFrame(true);
+              }
             }
           } finally {
             frame.close();
@@ -112,19 +160,21 @@ export default function H264ScreenCanvas({
 
           decodedFrames += 1;
           const now = performance.now();
-          if (now - fpsTimerStart >= 900) {
+          if (now - fpsTimerStart >= 1500) {
             const measuredFps = Math.round((decodedFrames * 1000) / (now - fpsTimerStart));
             decodedFrames = 0;
             fpsTimerStart = now;
-            if (now - lastMetaPush > 400) {
-              lastMetaPush = now;
-              onMeta?.({ width, height, fps: measuredFps });
+            const prev = lastMetaRef.current;
+            if (prev.width !== width || prev.height !== height || Math.abs(prev.fps - measuredFps) >= 3) {
+              const next = { width, height, fps: measuredFps };
+              lastMetaRef.current = next;
+              onMetaRef.current?.(next);
             }
           }
         },
         error: () => {
           resetDecoder();
-          onRequestKeyframe?.();
+          safeRequestKeyframe();
         },
       });
 
@@ -159,7 +209,10 @@ export default function H264ScreenCanvas({
       const timestampMs = view.getUint32(8, false);
       const nal = bytes.subarray(HEADER_SIZE);
 
-      onActiveChange?.(true);
+      if (!activeNotifiedRef.current) {
+        activeNotifiedRef.current = true;
+        onActiveChangeRef.current?.(true);
+      }
 
       if (type === TYPE_CONFIG) {
         cachedSpsRef.current = nal;
@@ -193,10 +246,10 @@ export default function H264ScreenCanvas({
         const decoder = ensureDecoder(codec, width, height);
         if (decoder.state !== 'configured') return;
 
-        // Avoid building decode queue latency
-        if (!isKey && decoder.decodeQueueSize > 3) {
+        // Only shed load if decode queue genuinely backs up (prevents unnecessary resets)
+        if (!isKey && decoder.decodeQueueSize > 10) {
           waitingForKeyRef.current = true;
-          onRequestKeyframe?.();
+          safeRequestKeyframe();
           return;
         }
 
@@ -206,19 +259,26 @@ export default function H264ScreenCanvas({
           data: nal,
         });
         decoder.decode(chunk);
+
         if (isKey) {
           waitingForKeyRef.current = false;
-          onMeta?.((prev) => ({ width, height, fps: prev?.fps || 0 }));
+          const prev = lastMetaRef.current;
+          if (prev.width !== width || prev.height !== height) {
+            const next = { width, height, fps: prev.fps };
+            lastMetaRef.current = next;
+            onMetaRef.current?.(next);
+          }
         }
       } catch {
         resetDecoder();
-        onRequestKeyframe?.();
+        safeRequestKeyframe();
       }
     });
 
     return () => {
       offVideo();
       resetDecoder();
+      ctxRef.current = null;
     };
   }, [api, supported]);
 
@@ -233,9 +293,9 @@ export default function H264ScreenCanvas({
 
   const handlePointerDown = (e) => {
     e.preventDefault();
-    if (!active || !touchEnabled) {
-      if (active && !touchEnabled) {
-        onNotify?.('Enable "Remote Touch Control" in DroidLink SETUP on your phone');
+    if (!activeRef.current || !touchEnabledRef.current) {
+      if (activeRef.current && !touchEnabledRef.current) {
+        onNotifyRef.current?.('Enable "Remote Touch Control" in DroidLink SETUP on your phone');
       }
       return;
     }
@@ -254,15 +314,15 @@ export default function H264ScreenCanvas({
     e.preventDefault();
     const start = dragStartRef.current;
     dragStartRef.current = null;
-    if (!start || !active || !touchEnabled) return;
+    if (!start || !activeRef.current || !touchEnabledRef.current) return;
     const end = getNormalizedPoint(e);
     if (!end) return;
     const dist = Math.hypot(end.x - start.x, end.y - start.y);
     if (dist < 0.025) {
-      onInput?.({ action: 'tap', x: end.x, y: end.y });
+      onInputRef.current?.({ action: 'tap', x: end.x, y: end.y });
     } else {
       const durationMs = Math.max(110, Math.min(900, Date.now() - start.t));
-      onInput?.({
+      onInputRef.current?.({
         action: 'swipe',
         x1: start.x,
         y1: start.y,
@@ -314,4 +374,6 @@ export default function H264ScreenCanvas({
       )}
     </div>
   );
-}
+});
+
+export default H264ScreenCanvas;

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
   BatteryCharging,
@@ -186,10 +186,23 @@ export default function App() {
   const [toast, setToast] = useState('');
   const [copiedOtp, setCopiedOtp] = useState('');
 
-  const notify = (msg) => {
+  const notify = useCallback((msg) => {
     setToast(msg);
     setTimeout(() => setToast((cur) => (cur === msg ? '' : cur)), 3200);
-  };
+  }, []);
+
+  const handleMirrorMeta = useCallback((next) => {
+    if (!next) return;
+    setMirrorMeta((prev) =>
+      prev.width === next.width && prev.height === next.height && prev.fps === next.fps
+        ? prev
+        : next
+    );
+  }, []);
+
+  const handleMirrorActiveChange = useCallback((next) => {
+    setMirrorActive((prev) => (prev === next ? prev : next));
+  }, []);
 
   useEffect(() => {
     if (!api) return;
@@ -575,16 +588,25 @@ export default function App() {
     }
   };
 
-  const sendScreenInput = async (payload) => {
-    if (!connected || !mirrorTouchEnabled) return;
-    await api.sendCommand('screen_input', payload);
-  };
+  const connectedRef = useRef(connected);
+  const touchEnabledRef = useRef(mirrorTouchEnabled);
+  useEffect(() => {
+    connectedRef.current = connected;
+  }, [connected]);
+  useEffect(() => {
+    touchEnabledRef.current = mirrorTouchEnabled;
+  }, [mirrorTouchEnabled]);
 
-  const handleRequestKeyframe = () => {
-    if (connected) {
-      api.sendCommand('request_keyframe', {});
+  const sendScreenInput = useCallback(async (payload) => {
+    if (!connectedRef.current || !touchEnabledRef.current) return;
+    await api?.sendCommand('screen_input', payload);
+  }, [api]);
+
+  const handleRequestKeyframe = useCallback(() => {
+    if (connectedRef.current) {
+      api?.sendCommand('request_keyframe', {});
     }
-  };
+  }, [api]);
 
   const qrHost = selectedHost || pairing?.host || '';
   const qrPayload = pairing
@@ -1010,10 +1032,8 @@ export default function App() {
                   api={api}
                   active={mirrorActive}
                   touchEnabled={mirrorTouchEnabled}
-                  onMeta={(meta) =>
-                    setMirrorMeta((prev) => (typeof meta === 'function' ? meta(prev) : meta))
-                  }
-                  onActiveChange={setMirrorActive}
+                  onMeta={handleMirrorMeta}
+                  onActiveChange={handleMirrorActiveChange}
                   onInput={sendScreenInput}
                   onRequestKeyframe={handleRequestKeyframe}
                   onNotify={notify}
