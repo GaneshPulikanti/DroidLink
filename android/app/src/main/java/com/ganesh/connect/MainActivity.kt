@@ -73,6 +73,8 @@ import com.ganesh.connect.data.PairingStore
 import com.ganesh.connect.data.Protocol
 import com.ganesh.connect.data.QrImageDecoder
 import com.ganesh.connect.net.ConnectSocketClient
+import com.ganesh.connect.net.DiscoveredMac
+import com.ganesh.connect.net.LanDiscovery
 import com.ganesh.connect.service.ConnectForegroundService
 import com.ganesh.connect.service.RemoteControlAccessibilityService
 import com.ganesh.connect.service.ScreenMirrorService
@@ -203,6 +205,48 @@ private fun ConnectFoxApp(
     var touchControlOk by remember { mutableStateOf(RemoteControlAccessibilityService.isEnabled(context)) }
     var mirrorActive by remember { mutableStateOf(ScreenMirrorService.isRunning) }
 
+    val scope = rememberCoroutineScope()
+    var discoveredMacs by remember { mutableStateOf<List<DiscoveredMac>>(emptyList()) }
+    var scanningLan by remember { mutableStateOf(false) }
+
+    val runLanScan: () -> Unit = {
+        if (!scanningLan) {
+            scanningLan = true
+            scope.launch {
+                val found = withContext(Dispatchers.IO) { LanDiscovery.discover(1200) }
+                discoveredMacs = found
+                scanningLan = false
+
+                // If our already-paired Mac moved to a new Wi-Fi IP, silently update & reconnect!
+                val current = store.load()
+                if (current != null && !ConnectSocketClient.isConnected) {
+                    val match = found.firstOrNull { it.name.equals(current.name, ignoreCase = true) }
+                    if (match != null && match.host != current.host) {
+                        val updated = current.copy(
+                            host = match.host,
+                            port = match.port,
+                            altHosts = (listOf(current.host) + current.altHosts + match.altHosts)
+                                .map { it.trim() }
+                                .filter { it.isNotBlank() && it != match.host }
+                                .distinct()
+                        )
+                        host = updated.host
+                        port = updated.port.toString()
+                        store.save(updated)
+                        onStartBridge()
+                        feedback = "Found ${match.name} on Wi-Fi — reconnecting!"
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(connected) {
+        if (!connected) {
+            runLanScan()
+        }
+    }
+
     // Refresh live checkmarks whenever the user returns from Settings
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -266,8 +310,6 @@ private fun ConnectFoxApp(
         val denied = results.count { !it.value }
         feedback = if (denied == 0) "All permissions granted!" else "$denied permission(s) still needed."
     }
-
-    val scope = rememberCoroutineScope()
 
     val handlePairingQr: (String) -> Unit = { raw ->
         try {
@@ -423,6 +465,85 @@ private fun ConnectFoxApp(
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
+
+                    if (!connected && discoveredMacs.isNotEmpty()) {
+                        PastelCard {
+                            Text(
+                                text = "NEARBY ON WI-FI",
+                                color = FoxInk,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.8.sp
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            discoveredMacs.forEach { mac ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = mac.name,
+                                            color = FoxInk,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "${mac.host}:${mac.port} • Same Wi-Fi",
+                                            color = SubtleText,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                    Button(
+                                        onClick = {
+                                            feedback = "Tap Allow on ${mac.name} to link!"
+                                            ConnectSocketClient.requestPair(
+                                                mac = mac,
+                                                onApproved = { cfg ->
+                                                    host = cfg.host
+                                                    port = cfg.port.toString()
+                                                    token = cfg.token
+                                                    desktopName = cfg.name
+                                                    store.save(cfg)
+                                                    onStartBridge()
+                                                    feedback = "Linked to ${cfg.name}!"
+                                                },
+                                                onRejected = { reason ->
+                                                    feedback = reason
+                                                }
+                                            )
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = FoxOrange,
+                                            contentColor = Color.White
+                                        )
+                                    ) {
+                                        Text("Connect", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(12.dp))
+                    } else if (!connected) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 10.dp)
+                                .clickable { runLanScan() }
+                        ) {
+                            Text(
+                                text = if (scanningLan) "Scanning same Wi-Fi for DroidLink..." else "Tap to scan same Wi-Fi for your Mac",
+                                color = SubtleText,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
 
                     // Cream Card 1 — SETUP checklist (matching TASKS card)
                     PastelCard {

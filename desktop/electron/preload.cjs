@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('connectAPI', {
   sendCommand: (type, payload) => ipcRenderer.invoke('connect:send-command', { type, payload }),
   copyText: (text) => ipcRenderer.invoke('connect:copy-text', text),
   readClipboard: () => ipcRenderer.invoke('connect:read-clipboard'),
+  respondPair: (requestId, allow) => ipcRenderer.invoke('connect:respond-pair', { requestId, allow }),
   checkTools: () => ipcRenderer.invoke('connect:check-tools'),
   adbDiscover: () => ipcRenderer.invoke('connect:adb-discover'),
   adbPair: (endpoint, code) => ipcRenderer.invoke('connect:adb-pair', { endpoint, code }),

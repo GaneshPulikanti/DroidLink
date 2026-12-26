@@ -184,6 +184,11 @@ app.whenReady().then(() => {
         }
       } else if (event.type === 'call_state' && event.payload.state === 'idle') {
         lastRingingAlertAt = 0;
+      } else if (event.type === 'pair_request') {
+        showNativeNotification({
+          title: 'DroidLink Pairing Request',
+          body: `${event.payload.deviceName || 'Android Phone'} on Wi-Fi wants to connect.`,
+        });
       } else if (event.type === 'notification_posted') {
         const otp = event.payload.otpCode || undefined;
         showNativeNotification({
@@ -233,6 +238,10 @@ app.whenReady().then(() => {
 
   ipcMain.handle('connect:read-clipboard', () => {
     return clipboard.readText() || '';
+  });
+
+  ipcMain.handle('connect:respond-pair', (_evt, { requestId, allow }) => {
+    return wsServer.respondToPairRequest(requestId, Boolean(allow));
   });
 
   ipcMain.handle('connect:check-tools', () => {

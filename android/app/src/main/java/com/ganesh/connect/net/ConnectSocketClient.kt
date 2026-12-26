@@ -83,6 +83,85 @@ object ConnectSocketClient {
         statusListeners.remove(listener)
     }
 
+    fun requestPair(
+        mac: DiscoveredMac,
+        onApproved: (PairingConfig) -> Unit,
+        onRejected: (String) -> Unit
+    ) {
+        webSocket?.cancel()
+        manualDisconnect = false
+        val url = "ws://${mac.host}:${mac.port}"
+        updateStatus(false, "Waiting for approval on ${mac.name}...")
+
+        val request = Request.Builder().url(url).build()
+        webSocket = client.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                val pairPayload = mapOf(
+                    "deviceName" to "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}",
+                    "deviceModel" to Build.MODEL,
+                    "androidVersion" to Build.VERSION.RELEASE
+                )
+                webSocket.send(Protocol.envelope("pair_request", pairPayload))
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                try {
+                    val obj = JsonParser.parseString(text).asJsonObject
+                    val type = obj.get("type")?.asString ?: return
+                    val payload = if (obj.has("payload") && obj.get("payload").isJsonObject) {
+                        obj.getAsJsonObject("payload")
+                    } else {
+                        JsonObject()
+                    }
+                    when (type) {
+                        "pair_approved" -> {
+                            val token = payload.get("token")?.asString.orEmpty()
+                            val port = if (payload.has("port")) payload.get("port").asInt else mac.port
+                            val name = payload.get("name")?.asString ?: mac.name
+                            val host = payload.get("host")?.asString ?: mac.host
+                            val alts = mutableListOf<String>()
+                            if (payload.has("altHosts") && payload.get("altHosts").isJsonArray) {
+                                for (el in payload.getAsJsonArray("altHosts")) {
+                                    val s = el.asString.trim()
+                                    if (s.isNotBlank() && s != host) alts.add(s)
+                                }
+                            }
+                            if (!alts.contains(mac.host) && mac.host != host) alts.add(0, mac.host)
+                            val cfg = PairingConfig(host = host, port = port, token = token, name = name, altHosts = alts)
+                            activeConfig = cfg
+                            hostCandidates = listOf(cfg.host) + cfg.altHosts
+                            hostIndex = 0
+                            updateStatus(true, "Connected to $name")
+                            handler.post { onApproved(cfg) }
+                        }
+                        "pair_rejected" -> {
+                            manualDisconnect = true
+                            val reason = payload.get("reason")?.asString ?: "Declined on Mac"
+                            updateStatus(false, reason)
+                            handler.post { onRejected(reason) }
+                        }
+                        "ping" -> send("pong", emptyMap<String, Any>())
+                        else -> onCommand?.invoke(type, payload)
+                    }
+                } catch (_: Exception) {
+                }
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (isConnected) {
+                    updateStatus(false, "Disconnected ($reason)")
+                    scheduleReconnect()
+                }
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                val msg = t.message ?: "Could not reach ${mac.name}"
+                updateStatus(false, "Pair failed: $msg")
+                handler.post { onRejected(msg) }
+            }
+        })
+    }
+
     fun connect(config: PairingConfig) {
         // Avoid tearing down an already healthy connection to the exact same Mac
         if (isConnected && activeConfig == config && webSocket != null) {

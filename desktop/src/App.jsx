@@ -220,6 +220,7 @@ export default function App() {
   // Forgotten-phone tools (100% screen-OFF, zero Developer Options)
   const [phoneRinging, setPhoneRinging] = useState(false);
   const [clipText, setClipText] = useState('');
+  const [pairRequest, setPairRequest] = useState(null); // { requestId, deviceName, remoteIp }
 
   // Optional Pro Screen-Off Mode (scrcpy -S via Wireless Debugging / USB)
   const [tools, setTools] = useState({ adb: false, scrcpy: false });
@@ -417,6 +418,9 @@ export default function App() {
           break;
         case 'server_error':
           notify(`Server error: ${payload.message}`);
+          break;
+        case 'pair_request':
+          setPairRequest(payload);
           break;
         default:
           break;
@@ -649,6 +653,20 @@ export default function App() {
     const next = await api.rotateToken();
     setPairing(next);
     notify('Generated new pairing QR code');
+  };
+
+  const handleRespondPair = async (allow) => {
+    if (!pairRequest || !api?.respondPair) return;
+    const req = pairRequest;
+    setPairRequest(null);
+    const res = await api.respondPair(req.requestId, allow);
+    if (!res?.ok) {
+      notify(res?.error || 'Pair request expired');
+    } else if (allow) {
+      notify(`Paired & connected to ${req.deviceName}!`);
+    } else {
+      notify(`Declined ${req.deviceName}`);
+    }
   };
 
   const handleToggleFindPhone = async () => {
@@ -1892,6 +1910,35 @@ export default function App() {
             <button className="btn btn-sm" onClick={() => setSimPicker(null)}>
               Cancel
             </button>
+          </div>
+        </div>
+      )}
+
+      {pairRequest && (
+        <div className="modal-backdrop">
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <div className="dash-hero-icon" style={{ width: 42, height: 42, borderRadius: 12 }}>
+                <img src="./droidlink-logo.png" alt="DroidLink" className="brand-logo-img" />
+              </div>
+              <div>
+                <h3 style={{ fontSize: 15 }}>Allow device on Wi-Fi?</h3>
+                <p style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                  <strong>{pairRequest.deviceName}</strong> ({pairRequest.remoteIp})
+                </p>
+              </div>
+            </div>
+            <p style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.45 }}>
+              Approving links this phone automatically with no QR code needed — future reconnects on Wi-Fi or Tailscale will be instant.
+            </p>
+            <div className="row-sm">
+              <button className="btn btn-primary" style={{ flex: 1 }} onClick={() => handleRespondPair(true)}>
+                Allow &amp; Trust
+              </button>
+              <button className="btn btn-danger" style={{ flex: 1 }} onClick={() => handleRespondPair(false)}>
+                Decline
+              </button>
+            </div>
           </div>
         </div>
       )}

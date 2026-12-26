@@ -1,8 +1,24 @@
 const crypto = require('node:crypto');
+const dgram = require('node:dgram');
 const os = require('node:os');
 const { WebSocketServer } = require('ws');
 
 const DEFAULT_PORT = 8765;
+const DISCOVERY_PORT = 8766;
+const DISCOVERY_PROBE = 'DROIDLINK_DISCOVER_V1';
+
+function isPrivateOrTailscaleIp(ip) {
+  if (!ip) return false;
+  if (ip === '127.0.0.1' || ip === '::1') return true;
+  const parts = ip.split('.').map(Number);
+  if (parts.length !== 4 || parts.some((n) => Number.isNaN(n))) return false;
+  const [a, b] = parts;
+  if (a === 10) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // Tailscale CGNAT
+  return false;
+}
 
 /**
  * Finds the best local IPv4 address for phone <-> Mac pairing on Wi-Fi.
@@ -64,9 +80,12 @@ class ConnectWSServer {
     this.onStatusChange = onStatusChange;
     this.onVideoFrame = onVideoFrame;
     this.wss = null;
+    this.udp = null;
     this.client = null;
     this.clientInfo = null;
     this.pingTimer = null;
+    this.pendingPairs = new Map();
+    this.desktopId = crypto.createHash('sha256').update(`${desktopName}:${os.hostname()}`).digest('hex').slice(0, 12);
   }
 
   getPairingInfo() {
@@ -106,6 +125,7 @@ class ConnectWSServer {
     });
 
     this.wss.on('listening', () => {
+      this._startDiscoveryBeacon();
       this._emitStatus();
     });
 
@@ -152,42 +172,53 @@ class ConnectWSServer {
         if (!msg || typeof msg.type !== 'string') return;
 
         if (!authenticated) {
+          if (msg.type === 'pair_request' && isPrivateOrTailscaleIp(remoteIp)) {
+            clearTimeout(authTimeout);
+            const requestId = crypto.randomUUID();
+            const info = {
+              requestId,
+              deviceName: msg.payload?.deviceName || 'Android Phone',
+              deviceModel: msg.payload?.deviceModel || '',
+              androidVersion: msg.payload?.androidVersion || '',
+              remoteIp,
+              requestedAt: Date.now(),
+            };
+            const expiry = setTimeout(() => {
+              if (this.pendingPairs.has(requestId)) {
+                this.pendingPairs.delete(requestId);
+                try {
+                  socket.close(4004, 'Pair request expired');
+                } catch {
+                  // ignore
+                }
+              }
+            }, 45000);
+            this.pendingPairs.set(requestId, { socket, info, expiry, markAuthenticated: () => { authenticated = true; } });
+            socket.once('close', () => {
+              const entry = this.pendingPairs.get(requestId);
+              if (entry) {
+                clearTimeout(entry.expiry);
+                this.pendingPairs.delete(requestId);
+              }
+            });
+            this.onEvent({
+              type: 'pair_request',
+              timestamp: Date.now(),
+              payload: info,
+            });
+            return;
+          }
+
           if (msg.type === 'auth' && safeTokenEqual(msg.payload?.token, this.token)) {
             authenticated = true;
             clearTimeout(authTimeout);
-
-            // Replace any stale socket from the same phone
-            if (this.client && this.client !== socket) {
-              try {
-                this.client.close(4002, 'Replaced by new connection');
-              } catch {
-                // ignore
-              }
-            }
-
-            this.client = socket;
-            this.clientInfo = {
+            this._acceptAuthenticatedSocket(socket, {
               deviceName: msg.payload.deviceName || 'Android Phone',
               deviceModel: msg.payload.deviceModel || '',
               androidVersion: msg.payload.androidVersion || '',
               remoteIp,
               connectedAt: Date.now(),
-            };
-
-            this._sendRaw(socket, {
-              type: 'auth_ok',
-              timestamp: Date.now(),
-              payload: { desktopName: this.desktopName },
-            });
-
-            // Immediately request initial SMS, call log, and battery snapshot
-            this._sendRaw(socket, {
-              type: 'request_sync',
-              timestamp: Date.now(),
-              payload: {},
-            });
-
-            this._emitStatus();
+            }, false);
           } else {
             this._sendRaw(socket, {
               type: 'auth_error',
@@ -237,6 +268,118 @@ class ConnectWSServer {
     }, 25000);
   }
 
+  _acceptAuthenticatedSocket(socket, info, sendPairPayload) {
+    if (this.client && this.client !== socket) {
+      try {
+        this.client.close(4002, 'Replaced by new connection');
+      } catch {
+        // ignore
+      }
+    }
+
+    this.client = socket;
+    this.clientInfo = info;
+
+    if (sendPairPayload) {
+      const pairing = this.getPairingInfo();
+      const altHosts = (pairing.addresses || [])
+        .map((a) => a.address)
+        .filter((addr) => addr && addr !== pairing.host);
+      this._sendRaw(socket, {
+        type: 'pair_approved',
+        timestamp: Date.now(),
+        payload: {
+          host: pairing.host,
+          altHosts,
+          port: pairing.port,
+          token: pairing.token,
+          name: pairing.name,
+        },
+      });
+    } else {
+      this._sendRaw(socket, {
+        type: 'auth_ok',
+        timestamp: Date.now(),
+        payload: { desktopName: this.desktopName },
+      });
+    }
+
+    this._sendRaw(socket, {
+      type: 'request_sync',
+      timestamp: Date.now(),
+      payload: {},
+    });
+
+    this._emitStatus();
+  }
+
+  respondToPairRequest(requestId, allow) {
+    const entry = this.pendingPairs.get(requestId);
+    if (!entry) return { ok: false, error: 'Request expired or already handled' };
+    clearTimeout(entry.expiry);
+    this.pendingPairs.delete(requestId);
+
+    if (!allow) {
+      this._sendRaw(entry.socket, {
+        type: 'pair_rejected',
+        timestamp: Date.now(),
+        payload: { reason: 'Declined on desktop' },
+      });
+      try {
+        entry.socket.close(4005, 'Declined');
+      } catch {
+        // ignore
+      }
+      return { ok: true, allowed: false };
+    }
+
+    entry.markAuthenticated();
+    this._acceptAuthenticatedSocket(
+      entry.socket,
+      {
+        deviceName: entry.info.deviceName,
+        deviceModel: entry.info.deviceModel,
+        androidVersion: entry.info.androidVersion,
+        remoteIp: entry.info.remoteIp,
+        connectedAt: Date.now(),
+      },
+      true
+    );
+    return { ok: true, allowed: true };
+  }
+
+  _startDiscoveryBeacon() {
+    if (this.udp) return;
+    try {
+      const udp = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+      udp.on('error', () => {
+        // Non-fatal if port 8766 is unavailable
+      });
+      udp.on('message', (msg, rinfo) => {
+        const text = msg.toString('utf8').trim();
+        if (text !== DISCOVERY_PROBE) return;
+        const pairing = this.getPairingInfo();
+        const altHosts = (pairing.addresses || [])
+          .map((a) => a.address)
+          .filter((addr) => addr && addr !== pairing.host);
+        // Never broadcast the secret pairing token over UDP!
+        const reply = JSON.stringify({
+          type: 'droidlink_beacon',
+          id: this.desktopId,
+          name: this.desktopName,
+          host: pairing.host,
+          altHosts,
+          port: this.port,
+        });
+        udp.send(Buffer.from(reply, 'utf8'), rinfo.port, rinfo.address);
+      });
+      udp.bind(DISCOVERY_PORT, '0.0.0.0');
+      this.udp = udp;
+    } catch {
+      // ignore
+    }
+  }
+
   send(type, payload = {}) {
     if (!this.client || this.client.readyState !== 1) {
       return { ok: false, error: 'Phone is not connected' };
@@ -273,6 +416,18 @@ class ConnectWSServer {
       }
       this.client = null;
     }
+    if (this.udp) {
+      try {
+        this.udp.close();
+      } catch {
+        // ignore
+      }
+      this.udp = null;
+    }
+    for (const entry of this.pendingPairs.values()) {
+      clearTimeout(entry.expiry);
+    }
+    this.pendingPairs.clear();
     if (this.wss) {
       try {
         this.wss.close();
