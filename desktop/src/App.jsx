@@ -187,6 +187,7 @@ export default function App() {
   });
 
   const [messages, setMessages] = useState([]);
+  const [contacts, setContacts] = useState([]);
   const [selectedAddress, setSelectedAddress] = useState('');
   const [newNumber, setNewNumber] = useState('');
   const [draft, setDraft] = useState('');
@@ -203,7 +204,7 @@ export default function App() {
   });
   const [calls, setCalls] = useState([]);
   const [sims, setSims] = useState([]);
-  const [simPicker, setSimPicker] = useState(null); // { number, contactName }
+  const [simPicker, setSimPicker] = useState(null); // { mode: 'call'|'sms', number, contactName, body? }
   const [callState, setCallState] = useState({ state: 'idle', number: '', contactName: '' });
   const [callAudioRoute, setCallAudioRoute] = useState('earpiece');
   const [callMuted, setCallMuted] = useState(false);
@@ -289,6 +290,7 @@ export default function App() {
           // Wipe all sample demo data the instant a real phone connects
           setDemoMode(false);
           setMessages([]);
+          setContacts([]);
           setCalls([]);
           setSims([]);
           setSelectedAddress('');
@@ -310,10 +312,10 @@ export default function App() {
 
     const offScrcpy = api.onScrcpy
       ? api.onScrcpy((s) => {
-          setScrcpyRunning(Boolean(s.running));
-          if (s.error) notify(`scrcpy error: ${s.error}`);
-        })
-      : () => {};
+        setScrcpyRunning(Boolean(s.running));
+        if (s.error) notify(`scrcpy error: ${s.error}`);
+      })
+      : () => { };
 
     const offEvent = api.onEvent((evt) => {
       const { type, payload } = evt;
@@ -334,6 +336,11 @@ export default function App() {
             setMessages(payload.messages);
           }
           break;
+        case 'contacts_list':
+          if (Array.isArray(payload.contacts)) {
+            setContacts(payload.contacts);
+          }
+          break;
         case 'sms_received':
           setMessages((prev) => [
             { ...payload, type: 'inbox', read: false },
@@ -341,7 +348,12 @@ export default function App() {
           ]);
           break;
         case 'sms_sent_ack':
-          notify(payload.success ? 'SMS sent via SIM' : `SMS failed: ${payload.error || 'error'}`);
+          if (payload.success) {
+            const slotLabel = typeof payload.simSlot === 'number' && payload.simSlot >= 0 ? ` via SIM ${payload.simSlot + 1}` : ' via SIM';
+            notify(`SMS sent${slotLabel}`);
+          } else {
+            notify(`SMS failed: ${payload.error || 'error'}`);
+          }
           break;
         case 'notification_posted':
           setNotifications((prev) => [payload, ...prev.filter((n) => n.key !== payload.key)].slice(0, 100));
@@ -498,16 +510,12 @@ export default function App() {
     setTimeout(() => setCopiedOtp(''), 2000);
   };
 
-  const handleSendSms = async (e) => {
-    e.preventDefault();
-    const target = activeAddress.trim();
-    const text = draft.trim();
-    if (!target || !text) return;
-
+  const executeSendSms = async (target, text, contactName = '', sim = null) => {
+    setSimPicker(null);
     const tempMsg = {
       id: `local-${Date.now()}`,
       address: target,
-      contactName: activeThread?.contactName || target,
+      contactName: contactName || activeThread?.contactName || target,
       body: text,
       date: Date.now(),
       type: 'sent',
@@ -517,17 +525,71 @@ export default function App() {
     setDraft('');
 
     if (demoMode && !connected) {
-      notify('Demo mode: SMS queued locally');
+      const simLabel = sim ? ` (SIM ${sim.slotIndex + 1} · ${sim.carrierName})` : '';
+      notify(`Demo mode: SMS queued${simLabel}`);
       return;
     }
 
-    const res = await api.sendCommand('send_sms', {
+    const payload = {
       requestId: tempMsg.id,
       address: target,
       body: text,
-    });
+    };
+    if (sim) {
+      payload.simSlot = sim.slotIndex;
+      payload.subscriptionId = sim.subscriptionId;
+    }
+    const res = await api.sendCommand('send_sms', payload);
     if (!res.ok) notify(res.error);
   };
+
+  const handleSendSms = async (e) => {
+    e.preventDefault();
+    const target = activeAddress.trim();
+    const text = draft.trim();
+    if (!target || !text) return;
+
+    if (sims.length > 1) {
+      setSimPicker({
+        mode: 'sms',
+        number: target,
+        contactName: activeThread?.contactName || target,
+        body: text,
+      });
+      return;
+    }
+
+    await executeSendSms(target, text, activeThread?.contactName || target, sims[0] || null);
+  };
+
+  const openContactThread = (name, number) => {
+    const addr = number.trim();
+    if (!addr) return;
+    setSelectedAddress(addr);
+    setNewNumber('');
+    if (!messages.some((m) => m.address === addr)) {
+      setMessages((prev) => [
+        {
+          id: `init-${Date.now()}`,
+          address: addr,
+          contactName: name || addr,
+          body: 'New conversation — type below to send via SIM',
+          date: Date.now(),
+          type: 'sent',
+          read: true,
+        },
+        ...prev,
+      ]);
+    }
+  };
+
+  const matchingContacts = useMemo(() => {
+    const q = newNumber.trim().toLowerCase();
+    if (!q) return [];
+    return contacts
+      .filter((c) => (c.name || '').toLowerCase().includes(q) || (c.number || '').toLowerCase().includes(q))
+      .slice(0, 6);
+  }, [contacts, newNumber]);
 
   const handleStartNewThread = (e) => {
     e.preventDefault();
@@ -826,12 +888,12 @@ export default function App() {
     .filter((addr) => addr && addr !== qrHost);
   const qrPayload = pairing
     ? JSON.stringify({
-        host: qrHost,
-        altHosts,
-        port: pairing.port,
-        token: pairing.token,
-        name: pairing.name,
-      })
+      host: qrHost,
+      altHosts,
+      port: pairing.port,
+      token: pairing.token,
+      name: pairing.name,
+    })
     : '';
 
   const qrBoxRef = useRef(null);
@@ -1247,7 +1309,7 @@ export default function App() {
                 <form className="thread-header" onSubmit={handleStartNewThread}>
                   <input
                     className="input"
-                    placeholder="New SMS number..."
+                    placeholder={contacts.length > 0 ? `Search ${contacts.length} contacts or number...` : 'New SMS number...'}
                     value={newNumber}
                     onChange={(e) => setNewNumber(e.target.value)}
                   />
@@ -1255,6 +1317,34 @@ export default function App() {
                     +
                   </button>
                 </form>
+                {matchingContacts.length > 0 && (
+                  <div style={{ borderBottom: '1px solid var(--border)', background: 'rgba(255, 244, 232, 0.7)' }}>
+                    {matchingContacts.map((c) => (
+                      <div
+                        key={`${c.name}-${c.number}`}
+                        className="thread-item"
+                        style={{ padding: '9px 14px', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}
+                        onClick={() => openContactThread(c.name, c.number)}
+                      >
+                        <div style={{ minWidth: 0 }}>
+                          <div className="thread-sender">{c.name}</div>
+                          <div className="thread-preview">{c.number}</div>
+                        </div>
+                        <button
+                          className="btn btn-sm"
+                          type="button"
+                          title={`Call ${c.name}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handlePlaceCall(c.number, c.name);
+                          }}
+                        >
+                          <Phone size={11} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 {threads.length === 0 ? (
                   <div className="empty-state">
                     <MessageSquare size={24} />
@@ -1548,256 +1638,256 @@ export default function App() {
             </div>
 
             {screenMode === 'native' ? (
-            <div className="mirror-layout">
-              <div className="card mirror-viewer-card">
-                <div className="device-row" style={{ width: '100%' }}>
-                  <div className="row-sm">
-                    <h3 style={{ fontSize: 15 }}>Native Phone Screen</h3>
-                    <span className={mirrorActive ? 'pill-ok' : 'pill-muted'}>
-                      {mirrorActive
-                        ? `LIVE${mirrorMeta.fps ? ` · ${mirrorMeta.fps} FPS` : ''}`
-                        : 'Idle'}
+              <div className="mirror-layout">
+                <div className="card mirror-viewer-card">
+                  <div className="device-row" style={{ width: '100%' }}>
+                    <div className="row-sm">
+                      <h3 style={{ fontSize: 15 }}>Native Phone Screen</h3>
+                      <span className={mirrorActive ? 'pill-ok' : 'pill-muted'}>
+                        {mirrorActive
+                          ? `LIVE${mirrorMeta.fps ? ` · ${mirrorMeta.fps} FPS` : ''}`
+                          : 'Idle'}
+                      </span>
+                    </div>
+                    <span className={mirrorTouchEnabled ? 'pill-ok' : 'pill-warn'}>
+                      {mirrorTouchEnabled ? 'Touch Control: ON' : 'View-Only'}
                     </span>
                   </div>
-                  <span className={mirrorTouchEnabled ? 'pill-ok' : 'pill-warn'}>
-                    {mirrorTouchEnabled ? 'Touch Control: ON' : 'View-Only'}
-                  </span>
-                </div>
 
-                <H264ScreenCanvas
-                  api={api}
-                  active={mirrorActive}
-                  touchEnabled={mirrorTouchEnabled}
-                  audioEnabled={mirrorAudioEnabled}
-                  onMeta={handleMirrorMeta}
-                  onActiveChange={handleMirrorActiveChange}
-                  onInput={sendScreenInput}
-                  onRequestKeyframe={handleRequestKeyframe}
-                  onNotify={notify}
-                />
+                  <H264ScreenCanvas
+                    api={api}
+                    active={mirrorActive}
+                    touchEnabled={mirrorTouchEnabled}
+                    audioEnabled={mirrorAudioEnabled}
+                    onMeta={handleMirrorMeta}
+                    onActiveChange={handleMirrorActiveChange}
+                    onInput={sendScreenInput}
+                    onRequestKeyframe={handleRequestKeyframe}
+                    onNotify={notify}
+                  />
 
-                <div className="row-sm" style={{ width: '100%' }}>
-                  <button
-                    className={`btn btn-sm ${mirrorAudioEnabled ? 'btn-primary' : ''}`}
-                    style={{ flex: 1 }}
-                    onClick={handleToggleMirrorAudio}
-                  >
-                    {mirrorAudioEnabled ? <Volume2 size={13} /> : <Volume1 size={13} />}
-                    {mirrorAudioEnabled ? 'App Audio: ON' : 'App Audio: Muted'}
-                    {mirrorActive && !mirrorAudioAvailable ? ' (grant Mic perm)' : ''}
-                  </button>
-                </div>
-
-                <div className="mirror-nav-bar">
-                  <button
-                    className="btn btn-sm"
-                    disabled={!mirrorActive || !mirrorTouchEnabled}
-                    onClick={() => sendScreenInput({ action: 'back' })}
-                  >
-                    Back
-                  </button>
-                  <button
-                    className="btn btn-sm"
-                    disabled={!mirrorActive || !mirrorTouchEnabled}
-                    onClick={() => sendScreenInput({ action: 'home' })}
-                  >
-                    Home
-                  </button>
-                  <button
-                    className="btn btn-sm"
-                    disabled={!mirrorActive || !mirrorTouchEnabled}
-                    onClick={() => sendScreenInput({ action: 'recents' })}
-                  >
-                    Recents
-                  </button>
-                </div>
-
-                <div className="row-sm" style={{ width: '100%' }}>
-                  {mirrorActive ? (
-                    <button className="btn btn-danger" style={{ flex: 1 }} onClick={handleStopNativeMirror}>
-                      Stop Mirror
+                  <div className="row-sm" style={{ width: '100%' }}>
+                    <button
+                      className={`btn btn-sm ${mirrorAudioEnabled ? 'btn-primary' : ''}`}
+                      style={{ flex: 1 }}
+                      onClick={handleToggleMirrorAudio}
+                    >
+                      {mirrorAudioEnabled ? <Volume2 size={13} /> : <Volume1 size={13} />}
+                      {mirrorAudioEnabled ? 'App Audio: ON' : 'App Audio: Muted'}
+                      {mirrorActive && !mirrorAudioAvailable ? ' (grant Mic perm)' : ''}
                     </button>
-                  ) : (
-                    <button className="btn btn-primary" style={{ flex: 1 }} onClick={handleStartNativeMirror}>
-                      <MonitorSmartphone size={14} /> Start Mirror (No Wireless Debugging)
+                  </div>
+
+                  <div className="mirror-nav-bar">
+                    <button
+                      className="btn btn-sm"
+                      disabled={!mirrorActive || !mirrorTouchEnabled}
+                      onClick={() => sendScreenInput({ action: 'back' })}
+                    >
+                      Back
                     </button>
+                    <button
+                      className="btn btn-sm"
+                      disabled={!mirrorActive || !mirrorTouchEnabled}
+                      onClick={() => sendScreenInput({ action: 'home' })}
+                    >
+                      Home
+                    </button>
+                    <button
+                      className="btn btn-sm"
+                      disabled={!mirrorActive || !mirrorTouchEnabled}
+                      onClick={() => sendScreenInput({ action: 'recents' })}
+                    >
+                      Recents
+                    </button>
+                  </div>
+
+                  <div className="row-sm" style={{ width: '100%' }}>
+                    {mirrorActive ? (
+                      <button className="btn btn-danger" style={{ flex: 1 }} onClick={handleStopNativeMirror}>
+                        Stop Mirror
+                      </button>
+                    ) : (
+                      <button className="btn btn-primary" style={{ flex: 1 }} onClick={handleStartNativeMirror}>
+                        <MonitorSmartphone size={14} /> Start Mirror (No Wireless Debugging)
+                      </button>
+                    )}
+                  </div>
+
+                  {!mirrorTouchEnabled && (
+                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)', textAlign: 'center', lineHeight: 1.45 }}>
+                      Want to click &amp; swipe from your Mac? Turn ON <strong>Remote Touch Control</strong> inside DroidLink&apos;s SETUP card on your phone.
+                    </div>
                   )}
                 </div>
 
-                {!mirrorTouchEnabled && (
-                  <div style={{ fontSize: 11.5, color: 'var(--text-muted)', textAlign: 'center', lineHeight: 1.45 }}>
-                    Want to click &amp; swipe from your Mac? Turn ON <strong>Remote Touch Control</strong> inside DroidLink&apos;s SETUP card on your phone.
+                <div className="stack-sm">
+                  <div className="card stack-sm">
+                    <h3 style={{ fontSize: 15 }}>Screen-Off Tools (Works While Locked!)</h3>
+                    <p style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.45 }}>
+                      Works even when your phone is forgotten at home, locked, and on the charger — no Developer Options needed.
+                    </p>
+                    <div className="row-sm">
+                      <button
+                        className={`btn ${phoneRinging ? 'btn-danger' : 'btn-primary'}`}
+                        style={{ flex: 1 }}
+                        onClick={handleToggleFindPhone}
+                        disabled={!connected}
+                      >
+                        <Bell size={14} />
+                        {phoneRinging ? 'Stop Ringing' : 'Find My Phone (Ring Loud)'}
+                      </button>
+                    </div>
+                    <form className="row-sm" onSubmit={handleSendClipboardToPhone}>
+                      <input
+                        className="input"
+                        placeholder="Text to send to phone clipboard (or leave blank to send Mac's clipboard)"
+                        value={clipText}
+                        onChange={(e) => setClipText(e.target.value)}
+                      />
+                      <button className="btn btn-sm" type="submit" disabled={!connected}>
+                        <Copy size={12} /> Push
+                      </button>
+                    </form>
                   </div>
-                )}
-              </div>
 
-              <div className="stack-sm">
+                  <div className="card stack-sm">
+                    <h3 style={{ fontSize: 15 }}>Standard Mode — Hardware H.264</h3>
+                    <p style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                      Zero-copy <strong>MediaCodec H.264</strong> decoded on Mac hardware via <strong>WebCodecs VideoDecoder</strong> — crisp video with <strong>Developer Options OFF</strong>.
+                    </p>
+                    <div className="kv-row">
+                      <span>Developer Options</span>
+                      <span className="pill-ok">Not required</span>
+                    </div>
+                    <div className="kv-row">
+                      <span>Codec / Bitrate</span>
+                      <span className="mono">H.264 · 2.5 Mbps · 30 FPS</span>
+                    </div>
+                    <div className="kv-row">
+                      <span>Resolution</span>
+                      <span className="mono">
+                        {mirrorMeta.width && mirrorMeta.height ? `${mirrorMeta.width}×${mirrorMeta.height}` : 'Auto (up to 1280p)'}
+                      </span>
+                    </div>
+                    <div className="kv-row">
+                      <span>Internet Required</span>
+                      <span className="pill-ok">No (Local Wi-Fi / Hotspot)</span>
+                    </div>
+                    <div className="note-box">
+                      Need to <strong>unlock your passcode with the physical phone screen turned OFF</strong>? Switch to <strong>Pro Screen-Off (scrcpy -S)</strong> above.
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="screen-grid">
                 <div className="card stack-sm">
-                  <h3 style={{ fontSize: 15 }}>Screen-Off Tools (Works While Locked!)</h3>
-                  <p style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.45 }}>
-                    Works even when your phone is forgotten at home, locked, and on the charger — no Developer Options needed.
+                  <h3 style={{ fontSize: 15 }}>Pro Screen-Off Mode (scrcpy -S)</h3>
+                  <p style={{ fontSize: 13, color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                    Powers OFF your phone&apos;s physical OLED panel while giving you 60 FPS control, keyboard typing, and passcode unlock from your Mac.
                   </p>
-                  <div className="row-sm">
-                    <button
-                      className={`btn ${phoneRinging ? 'btn-danger' : 'btn-primary'}`}
-                      style={{ flex: 1 }}
-                      onClick={handleToggleFindPhone}
-                      disabled={!connected}
-                    >
-                      <Bell size={14} />
-                      {phoneRinging ? 'Stop Ringing' : 'Find My Phone (Ring Loud)'}
+                  <div className="kv-row">
+                    <span>adb</span>
+                    <span className={tools.adb ? 'pill-ok' : 'pill-warn'}>
+                      {tools.adb ? 'Installed' : 'Missing'}
+                    </span>
+                  </div>
+                  <div className="kv-row">
+                    <span>scrcpy</span>
+                    <span className={tools.scrcpy ? 'pill-ok' : 'pill-warn'}>
+                      {tools.scrcpy ? 'Installed' : 'Not installed'}
+                    </span>
+                  </div>
+                  {!tools.scrcpy && (
+                    <div className="code-line">brew install scrcpy</div>
+                  )}
+                  <label className="row-sm" style={{ fontSize: 13, cursor: 'pointer', marginTop: 4 }}>
+                    <input
+                      type="checkbox"
+                      checked={turnScreenOff}
+                      onChange={(e) => setTurnScreenOff(e.target.checked)}
+                    />
+                    <span>Turn phone screen OFF while mirroring (<code>-S</code>)</span>
+                  </label>
+                  <div className="row-sm" style={{ marginTop: 6 }}>
+                    <button className="btn btn-primary" style={{ flex: 1 }} onClick={handleLaunchScrcpy}>
+                      <MonitorSmartphone size={14} />
+                      {scrcpyRunning ? 'scrcpy Running' : 'Launch Phone Screen'}
+                    </button>
+                    {scrcpyRunning && (
+                      <button className="btn btn-danger" onClick={handleStopScrcpy}>
+                        Stop
+                      </button>
+                    )}
+                  </div>
+                  <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
+                    Shortcuts: <strong>Left Cmd + O</strong> (screen off) · <strong>Left Cmd + Shift + O</strong> (screen on)
+                  </div>
+                </div>
+
+                <div className="card stack-sm">
+                  <div className="device-row">
+                    <h3 style={{ fontSize: 15 }}>Wireless Debugging</h3>
+                    <button className="btn btn-sm" onClick={handleAdbDiscover}>
+                      <RefreshCw size={12} /> Auto-Find Phone
                     </button>
                   </div>
-                  <form className="row-sm" onSubmit={handleSendClipboardToPhone}>
+                  <p style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.45 }}>
+                    On Android: <strong>Developer Options → Wireless Debugging</strong>. Click <strong>Auto-Find</strong> to fill the IP &amp; port automatically.
+                  </p>
+                  <form className="row-sm" onSubmit={handleAdbConnect}>
                     <input
                       className="input"
-                      placeholder="Text to send to phone clipboard (or leave blank to send Mac's clipboard)"
-                      value={clipText}
-                      onChange={(e) => setClipText(e.target.value)}
+                      placeholder="Connect IP:PORT (e.g. 192.168.1.3:44855)"
+                      value={adbEndpoint}
+                      onChange={(e) => setAdbEndpoint(e.target.value)}
                     />
-                    <button className="btn btn-sm" type="submit" disabled={!connected}>
-                      <Copy size={12} /> Push
-                    </button>
+                    <button className="btn" type="submit">Connect</button>
                   </form>
-                </div>
-
-                <div className="card stack-sm">
-                  <h3 style={{ fontSize: 15 }}>Standard Mode — Hardware H.264</h3>
-                  <p style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.5 }}>
-                    Zero-copy <strong>MediaCodec H.264</strong> decoded on Mac hardware via <strong>WebCodecs VideoDecoder</strong> — crisp video with <strong>Developer Options OFF</strong>.
-                  </p>
-                  <div className="kv-row">
-                    <span>Developer Options</span>
-                    <span className="pill-ok">Not required</span>
-                  </div>
-                  <div className="kv-row">
-                    <span>Codec / Bitrate</span>
-                    <span className="mono">H.264 · 2.5 Mbps · 30 FPS</span>
-                  </div>
-                  <div className="kv-row">
-                    <span>Resolution</span>
-                    <span className="mono">
-                      {mirrorMeta.width && mirrorMeta.height ? `${mirrorMeta.width}×${mirrorMeta.height}` : 'Auto (up to 1280p)'}
-                    </span>
-                  </div>
-                  <div className="kv-row">
-                    <span>Internet Required</span>
-                    <span className="pill-ok">No (Local Wi-Fi / Hotspot)</span>
-                  </div>
-                  <div className="note-box">
-                    Need to <strong>unlock your passcode with the physical phone screen turned OFF</strong>? Switch to <strong>Pro Screen-Off (scrcpy -S)</strong> above.
-                  </div>
-                </div>
-              </div>
-            </div>
-            ) : (
-            <div className="screen-grid">
-              <div className="card stack-sm">
-                <h3 style={{ fontSize: 15 }}>Pro Screen-Off Mode (scrcpy -S)</h3>
-                <p style={{ fontSize: 13, color: 'var(--text-muted)', lineHeight: 1.5 }}>
-                  Powers OFF your phone&apos;s physical OLED panel while giving you 60 FPS control, keyboard typing, and passcode unlock from your Mac.
-                </p>
-                <div className="kv-row">
-                  <span>adb</span>
-                  <span className={tools.adb ? 'pill-ok' : 'pill-warn'}>
-                    {tools.adb ? 'Installed' : 'Missing'}
-                  </span>
-                </div>
-                <div className="kv-row">
-                  <span>scrcpy</span>
-                  <span className={tools.scrcpy ? 'pill-ok' : 'pill-warn'}>
-                    {tools.scrcpy ? 'Installed' : 'Not installed'}
-                  </span>
-                </div>
-                {!tools.scrcpy && (
-                  <div className="code-line">brew install scrcpy</div>
-                )}
-                <label className="row-sm" style={{ fontSize: 13, cursor: 'pointer', marginTop: 4 }}>
-                  <input
-                    type="checkbox"
-                    checked={turnScreenOff}
-                    onChange={(e) => setTurnScreenOff(e.target.checked)}
-                  />
-                  <span>Turn phone screen OFF while mirroring (<code>-S</code>)</span>
-                </label>
-                <div className="row-sm" style={{ marginTop: 6 }}>
-                  <button className="btn btn-primary" style={{ flex: 1 }} onClick={handleLaunchScrcpy}>
-                    <MonitorSmartphone size={14} />
-                    {scrcpyRunning ? 'scrcpy Running' : 'Launch Phone Screen'}
-                  </button>
-                  {scrcpyRunning && (
-                    <button className="btn btn-danger" onClick={handleStopScrcpy}>
-                      Stop
-                    </button>
+                  {adbStatus && (
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{adbStatus}</div>
                   )}
-                </div>
-                <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
-                  Shortcuts: <strong>Left Cmd + O</strong> (screen off) · <strong>Left Cmd + Shift + O</strong> (screen on)
-                </div>
-              </div>
 
-              <div className="card stack-sm">
-                <div className="device-row">
-                  <h3 style={{ fontSize: 15 }}>Wireless Debugging</h3>
-                  <button className="btn btn-sm" onClick={handleAdbDiscover}>
-                    <RefreshCw size={12} /> Auto-Find Phone
-                  </button>
-                </div>
-                <p style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.45 }}>
-                  On Android: <strong>Developer Options → Wireless Debugging</strong>. Click <strong>Auto-Find</strong> to fill the IP &amp; port automatically.
-                </p>
-                <form className="row-sm" onSubmit={handleAdbConnect}>
-                  <input
-                    className="input"
-                    placeholder="Connect IP:PORT (e.g. 192.168.1.3:44855)"
-                    value={adbEndpoint}
-                    onChange={(e) => setAdbEndpoint(e.target.value)}
-                  />
-                  <button className="btn" type="submit">Connect</button>
-                </form>
-                {adbStatus && (
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{adbStatus}</div>
-                )}
+                  <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, marginTop: 4 }} className="stack-sm">
+                    <div style={{ fontSize: 12, fontWeight: 600 }}>First-Time Pairing (6-digit code)</div>
+                    <form className="stack-sm" onSubmit={handleAdbPair}>
+                      <div className="row-sm">
+                        <input
+                          className="input"
+                          placeholder="Pairing IP:PORT"
+                          value={adbPairEndpoint}
+                          onChange={(e) => setAdbPairEndpoint(e.target.value)}
+                        />
+                        <input
+                          className="input"
+                          style={{ maxWidth: 110 }}
+                          placeholder="6-digit code"
+                          value={adbPairCode}
+                          onChange={(e) => setAdbPairCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        />
+                        <button className="btn" type="submit">Pair</button>
+                      </div>
+                    </form>
+                    {adbPairStatus && (
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{adbPairStatus}</div>
+                    )}
+                  </div>
 
-                <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, marginTop: 4 }} className="stack-sm">
-                  <div style={{ fontSize: 12, fontWeight: 600 }}>First-Time Pairing (6-digit code)</div>
-                  <form className="stack-sm" onSubmit={handleAdbPair}>
-                    <div className="row-sm">
-                      <input
-                        className="input"
-                        placeholder="Pairing IP:PORT"
-                        value={adbPairEndpoint}
-                        onChange={(e) => setAdbPairEndpoint(e.target.value)}
-                      />
-                      <input
-                        className="input"
-                        style={{ maxWidth: 110 }}
-                        placeholder="6-digit code"
-                        value={adbPairCode}
-                        onChange={(e) => setAdbPairCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                      />
-                      <button className="btn" type="submit">Pair</button>
+                  {adbDevices.filter((d) => d.state === 'device').length > 0 && (
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
+                      {adbDevices
+                        .filter((d) => d.state === 'device')
+                        .slice(0, 2)
+                        .map((d) => (
+                          <div key={d.serial} className="mono">
+                            ● {d.model} — {d.serial}
+                          </div>
+                        ))}
                     </div>
-                  </form>
-                  {adbPairStatus && (
-                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{adbPairStatus}</div>
                   )}
                 </div>
-
-                {adbDevices.filter((d) => d.state === 'device').length > 0 && (
-                  <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
-                    {adbDevices
-                      .filter((d) => d.state === 'device')
-                      .slice(0, 2)
-                      .map((d) => (
-                        <div key={d.serial} className="mono">
-                          ● {d.model} — {d.serial}
-                        </div>
-                      ))}
-                  </div>
-                )}
               </div>
-            </div>
             )}
           </div>
         )}
@@ -1884,10 +1974,12 @@ export default function App() {
         <div className="modal-backdrop" onClick={() => setSimPicker(null)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div>
-              <h3 style={{ fontSize: 15 }}>Choose SIM to call</h3>
+              <h3 style={{ fontSize: 15 }}>
+                {simPicker.mode === 'sms' ? 'Choose SIM to send SMS' : 'Choose SIM to call'}
+              </h3>
               <p style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 3 }}>
                 {simPicker.contactName || simPicker.number}
-                {simPicker.contactName ? ` · ${simPicker.number}` : ''}
+                {simPicker.contactName && simPicker.contactName !== simPicker.number ? ` · ${simPicker.number}` : ''}
               </p>
             </div>
             <div className="stack-sm">
@@ -1895,7 +1987,11 @@ export default function App() {
                 <button
                   key={`${sim.slotIndex}-${sim.subscriptionId}`}
                   className="sim-option"
-                  onClick={() => executePlaceCall(simPicker.number, simPicker.contactName, sim)}
+                  onClick={() =>
+                    simPicker.mode === 'sms'
+                      ? executeSendSms(simPicker.number, simPicker.body, simPicker.contactName, sim)
+                      : executePlaceCall(simPicker.number, simPicker.contactName, sim)
+                  }
                 >
                   <div>
                     <div style={{ fontSize: 13, fontWeight: 600 }}>{sim.carrierName || sim.displayName}</div>

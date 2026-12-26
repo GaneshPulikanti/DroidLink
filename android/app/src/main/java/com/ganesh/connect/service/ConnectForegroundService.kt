@@ -82,7 +82,9 @@ class ConnectForegroundService : Service() {
             "send_sms" -> sendSms(
                 requestId = payload.get("requestId")?.asString ?: "",
                 address = payload.get("address")?.asString ?: "",
-                body = payload.get("body")?.asString ?: ""
+                body = payload.get("body")?.asString ?: "",
+                simSlot = if (payload.has("simSlot") && !payload.get("simSlot").isJsonNull) payload.get("simSlot").asInt else null,
+                subscriptionId = if (payload.has("subscriptionId") && !payload.get("subscriptionId").isJsonNull) payload.get("subscriptionId").asInt else null
             )
             "place_call" -> placeSimCall(
                 number = payload.get("number")?.asString ?: "",
@@ -266,6 +268,7 @@ class ConnectForegroundService : Service() {
             ConnectSocketClient.send("sim_list", mapOf("sims" to PhoneDataHelper.getActiveSims(this)))
             ConnectSocketClient.send("sms_list", mapOf("messages" to PhoneDataHelper.readRecentSms(this)))
             ConnectSocketClient.send("call_log", mapOf("calls" to PhoneDataHelper.readRecentCalls(this)))
+            ConnectSocketClient.send("contacts_list", mapOf("contacts" to PhoneDataHelper.readContacts(this)))
             ConnectSocketClient.send(
                 "screen_status",
                 mapOf(
@@ -281,17 +284,53 @@ class ConnectForegroundService : Service() {
         }.start()
     }
 
-    private fun sendSms(requestId: String, address: String, body: String) {
+    @Suppress("MissingPermission", "DEPRECATION")
+    private fun resolveSubscriptionId(simSlot: Int?, subscriptionId: Int?): Int? {
+        if (subscriptionId != null && subscriptionId > 0) return subscriptionId
+        if (simSlot == null) return null
+        return try {
+            val sm = getSystemService(SubscriptionManager::class.java) ?: return null
+            sm.activeSubscriptionInfoList?.firstOrNull { it.simSlotIndex == simSlot }?.subscriptionId
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun sendSms(
+        requestId: String,
+        address: String,
+        body: String,
+        simSlot: Int? = null,
+        subscriptionId: Int? = null
+    ) {
         try {
-            val smsManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                getSystemService(SmsManager::class.java)
-            } else {
-                @Suppress("DEPRECATION")
-                SmsManager.getDefault()
+            val subId = resolveSubscriptionId(simSlot, subscriptionId)
+            val smsManager = when {
+                subId != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+                    getSystemService(SmsManager::class.java).createForSubscriptionId(subId)
+                }
+                subId != null -> {
+                    @Suppress("DEPRECATION")
+                    SmsManager.getSmsManagerForSubscriptionId(subId)
+                }
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+                    getSystemService(SmsManager::class.java)
+                }
+                else -> {
+                    @Suppress("DEPRECATION")
+                    SmsManager.getDefault()
+                }
             }
             val parts = smsManager.divideMessage(body)
             smsManager.sendMultipartTextMessage(address, null, parts, null, null)
-            ConnectSocketClient.send("sms_sent_ack", mapOf("requestId" to requestId, "success" to true))
+            ConnectSocketClient.send(
+                "sms_sent_ack",
+                mapOf(
+                    "requestId" to requestId,
+                    "success" to true,
+                    "simSlot" to (simSlot ?: -1)
+                )
+            )
         } catch (e: Exception) {
             ConnectSocketClient.send(
                 "sms_sent_ack",

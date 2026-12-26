@@ -137,6 +137,42 @@ object PhoneDataHelper {
         return result
     }
 
+    fun readContacts(context: Context, limit: Int = 400): List<Map<String, String>> {
+        val result = mutableListOf<Map<String, String>>()
+        val seenKeys = mutableSetOf<String>()
+        try {
+            context.contentResolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.Phone.NUMBER
+                ),
+                null,
+                null,
+                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} COLLATE NOCASE ASC"
+            )?.use { cursor ->
+                while (cursor.moveToNext() && result.size < limit) {
+                    val name = cursor.getString(0)?.trim().orEmpty()
+                    val rawNumber = cursor.getString(1)?.trim().orEmpty()
+                    val digits = rawNumber.filter { it.isDigit() }
+                    if (rawNumber.isBlank() || digits.length < 7) continue
+                    val dedupKey = if (digits.length > 10) digits.takeLast(10) else digits
+                    if (!seenKeys.add(dedupKey)) continue
+                    result.add(
+                        mapOf(
+                            "name" to name.ifBlank { rawNumber },
+                            "number" to rawNumber
+                        )
+                    )
+                }
+            }
+        } catch (_: SecurityException) {
+            // READ_CONTACTS not granted yet
+        } catch (_: Exception) {
+        }
+        return result
+    }
+
     fun readRecentCalls(context: Context, limit: Int = 40): List<CallLogItem> {
         val result = mutableListOf<CallLogItem>()
         try {
