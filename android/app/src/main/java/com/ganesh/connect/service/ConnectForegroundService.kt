@@ -30,12 +30,15 @@ import androidx.core.app.NotificationCompat
 import com.ganesh.connect.ScreenCaptureRequestActivity
 import com.ganesh.connect.data.PairingStore
 import com.ganesh.connect.net.ConnectSocketClient
+import com.ganesh.connect.net.LanDiscovery
 import com.google.gson.JsonObject
 
 class ConnectForegroundService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var batteryTicker: Runnable? = null
+    private var discoveryTicker: Runnable? = null
+    private var discoveryRunning = false
     private var telephonyManager: TelephonyManager? = null
     private var callCallback: TelephonyCallback? = null
     private var phoneStateReceiver: BroadcastReceiver? = null
@@ -57,6 +60,7 @@ class ConnectForegroundService : Service() {
 
         registerCallStateObserver()
         startBatterySync()
+        startAutoLanReconnectLoop()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -549,8 +553,52 @@ class ConnectForegroundService : Service() {
             .build()
     }
 
+    /**
+     * Hands-free background LAN auto-reconnect: while disconnected, checks the same Wi-Fi
+     * every 15s for the already-paired Mac (even if DHCP changed its IP) and silently reconnects
+     * without touching the phone.
+     */
+    private fun startAutoLanReconnectLoop() {
+        val runnable = object : Runnable {
+            override fun run() {
+                if (!ConnectSocketClient.isConnected && !discoveryRunning) {
+                    val store = PairingStore(this@ConnectForegroundService)
+                    val saved = store.load()
+                    if (saved != null) {
+                        discoveryRunning = true
+                        Thread {
+                            try {
+                                val found = LanDiscovery.discover(1000)
+                                val match = found.firstOrNull { it.name.equals(saved.name, ignoreCase = true) }
+                                if (match != null && !ConnectSocketClient.isConnected) {
+                                    val updated = saved.copy(
+                                        host = match.host,
+                                        port = match.port,
+                                        altHosts = (listOf(saved.host) + saved.altHosts + match.altHosts)
+                                            .map { it.trim() }
+                                            .filter { it.isNotBlank() && it != match.host }
+                                            .distinct()
+                                    )
+                                    store.save(updated)
+                                    ConnectSocketClient.connect(updated)
+                                }
+                            } catch (_: Exception) {
+                            } finally {
+                                discoveryRunning = false
+                            }
+                        }.start()
+                    }
+                }
+                handler.postDelayed(this, 15_000)
+            }
+        }
+        discoveryTicker = runnable
+        handler.postDelayed(runnable, 2_000)
+    }
+
     override fun onDestroy() {
         batteryTicker?.let { handler.removeCallbacks(it) }
+        discoveryTicker?.let { handler.removeCallbacks(it) }
         phoneStateReceiver?.let {
             try { unregisterReceiver(it) } catch (_: Exception) {}
         }
