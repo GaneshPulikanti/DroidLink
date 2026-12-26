@@ -12,6 +12,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.TimeUnit
 
 object ConnectSocketClient {
@@ -29,13 +30,29 @@ object ConnectSocketClient {
     var isConnected: Boolean = false
         private set
 
+    @Volatile
     var statusText: String = "Disconnected"
         private set
 
-    var onStatusChanged: ((connected: Boolean, text: String) -> Unit)? = null
+    private val statusListeners = CopyOnWriteArraySet<(connected: Boolean, text: String) -> Unit>()
     var onCommand: ((type: String, payload: JsonObject) -> Unit)? = null
 
+    fun addStatusListener(listener: (connected: Boolean, text: String) -> Unit) {
+        statusListeners.add(listener)
+        // Immediately push current live state so UI/service never stays stale
+        handler.post { listener(isConnected, statusText) }
+    }
+
+    fun removeStatusListener(listener: (connected: Boolean, text: String) -> Unit) {
+        statusListeners.remove(listener)
+    }
+
     fun connect(config: PairingConfig) {
+        // Avoid tearing down an already healthy connection to the exact same Mac
+        if (isConnected && activeConfig == config && webSocket != null) {
+            updateStatus(true, statusText)
+            return
+        }
         activeConfig = config
         manualDisconnect = false
         openSocket(config)
@@ -119,6 +136,8 @@ object ConnectSocketClient {
     private fun updateStatus(connected: Boolean, text: String) {
         isConnected = connected
         statusText = text
-        handler.post { onStatusChanged?.invoke(connected, text) }
+        handler.post {
+            statusListeners.forEach { listener -> listener(connected, text) }
+        }
     }
 }

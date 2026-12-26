@@ -35,6 +35,10 @@ class ConnectForegroundService : Service() {
     private var telephonyManager: TelephonyManager? = null
     private var callCallback: TelephonyCallback? = null
     private var phoneStateReceiver: BroadcastReceiver? = null
+    private val statusListener: (Boolean, String) -> Unit = { _, text ->
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(101, buildNotification(text))
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -45,10 +49,7 @@ class ConnectForegroundService : Service() {
             handleDesktopCommand(type, payload)
         }
 
-        ConnectSocketClient.onStatusChanged = { _, text ->
-            val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-            nm.notify(101, buildNotification(text))
-        }
+        ConnectSocketClient.addStatusListener(statusListener)
 
         registerCallStateObserver()
         startBatterySync()
@@ -376,6 +377,7 @@ class ConnectForegroundService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             callCallback?.let { telephonyManager?.unregisterTelephonyCallback(it) }
         }
+        ConnectSocketClient.removeStatusListener(statusListener)
         ConnectSocketClient.disconnect()
         super.onDestroy()
     }

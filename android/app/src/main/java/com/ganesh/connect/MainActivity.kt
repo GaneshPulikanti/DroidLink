@@ -201,17 +201,27 @@ private fun ConnectFoxApp(
                 corePermsOk = areCorePermissionsGranted(context)
                 notifAccessOk = isNotifListenerEnabled(context)
                 batteryOk = isBatteryUnrestricted(context)
+                connected = ConnectSocketClient.isConnected
+                status = ConnectSocketClient.statusText
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(Unit) {
-        ConnectSocketClient.onStatusChanged = { isConn, txt ->
+    DisposableEffect(Unit) {
+        val listener: (Boolean, String) -> Unit = { isConn, txt ->
             connected = isConn
             status = txt
+            if (isConn && feedback.startsWith("Linking", ignoreCase = true)) {
+                feedback = ""
+            }
+            if (isConn && feedback.startsWith("Connecting", ignoreCase = true)) {
+                feedback = ""
+            }
         }
+        ConnectSocketClient.addStatusListener(listener)
+        onDispose { ConnectSocketClient.removeStatusListener(listener) }
     }
 
     val permissionsToRequest = remember {
@@ -292,7 +302,10 @@ private fun ConnectFoxApp(
         )
     }
 
-    val isConnecting = !connected && status.startsWith("Connecting", ignoreCase = true)
+    val isConnecting = !connected && (
+        status.startsWith("Connecting", ignoreCase = true) ||
+            status.startsWith("Retrying", ignoreCase = true)
+        )
     val bubbleText = when {
         connected -> "Connected to $desktopName!"
         isConnecting -> "Linking to your Mac…"
