@@ -88,10 +88,6 @@ class ConnectForegroundService : Service() {
             "start_screen_share" -> requestScreenShareFromMac()
             "stop_screen_share" -> ScreenMirrorService.stop(this)
             "request_keyframe" -> ScreenMirrorService.requestKeyframe(this)
-            "screen_dim" -> {
-                val enabled = payload.get("enabled")?.asBoolean ?: false
-                RemoteControlAccessibilityService.instance?.setScreenDim(enabled)
-            }
             "screen_input" -> handleScreenInput(payload)
         }
     }
@@ -195,7 +191,6 @@ class ConnectForegroundService : Service() {
                 mapOf(
                     "active" to ScreenMirrorService.isRunning,
                     "touchEnabled" to RemoteControlAccessibilityService.isEnabled(this),
-                    "dimmed" to (RemoteControlAccessibilityService.instance?.isDimmed == true),
                     "reason" to "sync"
                 )
             )

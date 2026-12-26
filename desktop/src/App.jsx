@@ -170,7 +170,6 @@ export default function App() {
   // Native MediaProjection hardware H.264 screen mirroring (zero Developer Options)
   const [mirrorActive, setMirrorActive] = useState(false);
   const [mirrorTouchEnabled, setMirrorTouchEnabled] = useState(false);
-  const [mirrorDimmed, setMirrorDimmed] = useState(false);
   const [mirrorMeta, setMirrorMeta] = useState({ width: 0, height: 0, fps: 0 });
 
   const [toast, setToast] = useState('');
@@ -281,11 +280,7 @@ export default function App() {
           if (typeof payload.touchEnabled === 'boolean') {
             setMirrorTouchEnabled(payload.touchEnabled);
           }
-          if (typeof payload.dimmed === 'boolean') {
-            setMirrorDimmed(payload.dimmed);
-          }
           if (!payload.active) {
-            setMirrorDimmed(false);
             setMirrorMeta((prev) => ({ ...prev, fps: 0 }));
             if (payload.reason === 'canceled' || payload.reason === 'permission_denied') {
               notify('Screen share canceled on phone');
@@ -527,19 +522,6 @@ export default function App() {
     if (!connectedRef.current || !touchEnabledRef.current) return;
     await api?.sendCommand('screen_input', payload);
   }, [api]);
-
-  const handleToggleScreenDim = async () => {
-    if (!connected || !mirrorTouchEnabled) {
-      notify('Enable "Remote Touch Control" on your phone first');
-      return;
-    }
-    const next = !mirrorDimmed;
-    const res = await api?.sendCommand('screen_dim', { enabled: next });
-    if (res?.ok) {
-      setMirrorDimmed(next);
-      notify(next ? 'Phone screen dimmed (Mac stays bright!)' : 'Phone brightness restored');
-    }
-  };
 
   const handleRequestKeyframe = useCallback(() => {
     if (connectedRef.current) {
@@ -1004,22 +986,12 @@ export default function App() {
 
                 <div className="row-sm" style={{ width: '100%' }}>
                   {mirrorActive ? (
-                    <>
-                      <button
-                        className={`btn ${mirrorDimmed ? 'btn-primary' : ''}`}
-                        style={{ flex: 1 }}
-                        disabled={!mirrorTouchEnabled}
-                        onClick={handleToggleScreenDim}
-                      >
-                        {mirrorDimmed ? 'Restore Brightness' : 'Dim Phone Screen'}
-                      </button>
-                      <button className="btn btn-danger" onClick={handleStopNativeMirror}>
-                        Stop
-                      </button>
-                    </>
+                    <button className="btn btn-danger" style={{ flex: 1 }} onClick={handleStopNativeMirror}>
+                      Stop Mirror
+                    </button>
                   ) : (
                     <button className="btn btn-primary" style={{ flex: 1 }} onClick={handleStartNativeMirror}>
-                      <MonitorSmartphone size={14} /> Start Mirror (No Developer Options)
+                      <MonitorSmartphone size={14} /> Start Mirror (No Wireless Debugging)
                     </button>
                   )}
                 </div>
