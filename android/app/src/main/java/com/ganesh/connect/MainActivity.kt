@@ -49,6 +49,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +71,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ganesh.connect.data.PairingConfig
 import com.ganesh.connect.data.PairingStore
 import com.ganesh.connect.data.Protocol
+import com.ganesh.connect.data.QrImageDecoder
 import com.ganesh.connect.net.ConnectSocketClient
 import com.ganesh.connect.service.ConnectForegroundService
 import com.ganesh.connect.ui.DroidLinkSplashOverlay
@@ -80,6 +82,9 @@ import com.ganesh.connect.ui.FoxSpeechBubble
 import com.ganesh.connect.ui.PastelCream
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val LavenderTop = Color(0xFFCBB6F8)
 private val LavenderMid = Color(0xFFE7D6F9)
@@ -234,8 +239,9 @@ private fun ConnectFoxApp(
         feedback = if (denied == 0) "All permissions granted!" else "$denied permission(s) still needed."
     }
 
-    val qrLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
-        val raw = result.contents ?: return@rememberLauncherForActivityResult
+    val scope = rememberCoroutineScope()
+
+    val handlePairingQr: (String) -> Unit = { raw ->
         try {
             val cfg = Protocol.gson.fromJson(raw, PairingConfig::class.java)
             if (cfg.host.isNotBlank() && cfg.token.isNotBlank()) {
@@ -246,11 +252,33 @@ private fun ConnectFoxApp(
                 store.save(cfg)
                 onStartBridge()
                 feedback = "Linking to ${cfg.name}!"
+                activeTab = 0
             } else {
                 feedback = "That QR code isn't a DroidLink pairing code."
             }
         } catch (_: Exception) {
             feedback = "Could not read that QR code."
+        }
+    }
+
+    val qrLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
+        val raw = result.contents ?: return@rememberLauncherForActivityResult
+        handlePairingQr(raw)
+    }
+
+    val uploadQrLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val decoded = withContext(Dispatchers.IO) {
+                QrImageDecoder.decodeFromUri(context, uri)
+            }
+            if (!decoded.isNullOrBlank()) {
+                handlePairingQr(decoded)
+            } else {
+                feedback = "No QR code found in that image."
+            }
         }
     }
 
@@ -328,6 +356,38 @@ private fun ConnectFoxApp(
                             text = if (connected) "Scan Another Mac QR" else "Scan Mac QR Code",
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // Upload saved/received QR screenshot when camera isn't handy
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(PastelCream.copy(alpha = 0.82f))
+                            .border(1.dp, Color.White, RoundedCornerShape(16.dp))
+                            .clickable { uploadQrLauncher.launch("image/*") }
+                    ) {
+                        Text(
+                            text = "Upload QR Image",
+                            color = FoxInk,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    if (feedback.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = feedback,
+                            color = SubtleText,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center
                         )
                     }
 
@@ -479,8 +539,18 @@ private fun ConnectFoxApp(
                         text = status,
                         color = SubtleText,
                         fontSize = 13.sp,
-                        modifier = Modifier.padding(top = 4.dp, bottom = 18.dp)
+                        modifier = Modifier.padding(top = 4.dp, bottom = 14.dp)
                     )
+
+                    OutlinedButton(
+                        onClick = { uploadQrLauncher.launch("image/*") },
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth().height(46.dp)
+                    ) {
+                        Text("Upload Pairing QR Image", color = FoxInk, fontWeight = FontWeight.Bold)
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
 
                     PastelCard {
                         val fieldColors = OutlinedTextFieldDefaults.colors(

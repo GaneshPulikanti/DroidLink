@@ -1,10 +1,15 @@
 package com.ganesh.connect
 
+import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.EaseInOutSine
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -35,6 +40,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,12 +62,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowInsetsControllerCompat
+import com.ganesh.connect.data.QrImageDecoder
 import com.ganesh.connect.ui.FoxInk
 import com.ganesh.connect.ui.FoxOrange
 import com.ganesh.connect.ui.PastelCream
+import com.google.zxing.client.android.Intents
 import com.journeyapps.barcodescanner.BarcodeCallback
 import com.journeyapps.barcodescanner.CaptureManager
 import com.journeyapps.barcodescanner.DecoratedBarcodeView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val ScanLavenderTop = Color(0xFFCBB6F8)
 private val ScanLavenderMid = Color(0xFFE7D6F9)
@@ -87,6 +98,29 @@ class PortraitScanActivity : ComponentActivity() {
 
         setContent {
             var torchOn by remember { mutableStateOf(false) }
+            val scope = rememberCoroutineScope()
+
+            val pickQrLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.GetContent()
+            ) { uri ->
+                if (uri == null) return@rememberLauncherForActivityResult
+                scope.launch {
+                    val decoded = withContext(Dispatchers.IO) {
+                        QrImageDecoder.decodeFromUri(this@PortraitScanActivity, uri)
+                    }
+                    if (!decoded.isNullOrBlank()) {
+                        val resultIntent = Intent().putExtra(Intents.Scan.RESULT, decoded)
+                        setResult(Activity.RESULT_OK, resultIntent)
+                        finish()
+                    } else {
+                        Toast.makeText(
+                            this@PortraitScanActivity,
+                            "No QR code found in that image.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            }
 
             val scanTransition = rememberInfiniteTransition(label = "scan")
             val scanProgress by scanTransition.animateFloat(
@@ -324,29 +358,48 @@ class PortraitScanActivity : ComponentActivity() {
                         }
                     }
 
-                    // Bottom torch pill
-                    if (hasFlash) {
+                    // Bottom actions: Upload QR image + Flashlight toggle
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .shadow(8.dp, RoundedCornerShape(20.dp), spotColor = Color(0x286C4AA8))
                                 .clip(RoundedCornerShape(20.dp))
-                                .background(if (torchOn) FoxOrange else PastelCream)
-                                .clickable {
-                                    torchOn = !torchOn
-                                    if (torchOn) barcodeView?.setTorchOn() else barcodeView?.setTorchOff()
-                                }
-                                .padding(horizontal = 24.dp, vertical = 12.dp)
+                                .background(PastelCream)
+                                .clickable { pickQrLauncher.launch("image/*") }
+                                .padding(horizontal = 20.dp, vertical = 12.dp)
                         ) {
                             Text(
-                                text = if (torchOn) "Flashlight: ON" else "Flashlight: OFF",
-                                color = if (torchOn) Color.White else FoxInk,
+                                text = "Upload QR",
+                                color = FoxInk,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold
                             )
                         }
-                    } else {
-                        Spacer(modifier = Modifier.height(24.dp))
+                        if (hasFlash) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .shadow(8.dp, RoundedCornerShape(20.dp), spotColor = Color(0x286C4AA8))
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(if (torchOn) FoxOrange else PastelCream)
+                                    .clickable {
+                                        torchOn = !torchOn
+                                        if (torchOn) barcodeView?.setTorchOn() else barcodeView?.setTorchOff()
+                                    }
+                                    .padding(horizontal = 20.dp, vertical = 12.dp)
+                            ) {
+                                Text(
+                                    text = if (torchOn) "Flash: ON" else "Flash: OFF",
+                                    color = if (torchOn) Color.White else FoxInk,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
                     }
                 }
             }
