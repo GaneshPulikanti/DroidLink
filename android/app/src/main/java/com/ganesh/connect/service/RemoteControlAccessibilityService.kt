@@ -5,12 +5,15 @@ import android.accessibilityservice.GestureDescription
 import android.content.ComponentName
 import android.content.Context
 import android.graphics.Path
+import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.util.DisplayMetrics
 import android.util.Log
+import android.view.Gravity
+import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import com.ganesh.connect.net.ConnectSocketClient
@@ -23,6 +26,11 @@ import com.ganesh.connect.net.ConnectSocketClient
 class RemoteControlAccessibilityService : AccessibilityService() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var dimOverlayView: View? = null
+
+    @Volatile
+    var isDimmed: Boolean = false
+        private set
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -40,11 +48,71 @@ class RemoteControlAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        removeDimOverlayInternal()
         if (instance === this) {
             instance = null
             notifyTouchStatus(false)
         }
         super.onDestroy()
+    }
+
+    /**
+     * Stealth Dim Mode: attaches a 1x1 transparent TYPE_ACCESSIBILITY_OVERLAY
+     * with minimum hardware screen brightness + FLAG_KEEP_SCREEN_ON.
+     * Phone looks nearly off on AMOLED while MediaProjection keeps streaming 100% bright frames.
+     */
+    fun setScreenDim(enabled: Boolean) {
+        mainHandler.post {
+            if (enabled) {
+                if (dimOverlayView != null) {
+                    isDimmed = true
+                    notifyTouchStatus(true)
+                    return@post
+                }
+                try {
+                    val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                    val view = View(this)
+                    val params = WindowManager.LayoutParams(
+                        1,
+                        1,
+                        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                        PixelFormat.TRANSLUCENT
+                    ).apply {
+                        gravity = Gravity.TOP or Gravity.START
+                        screenBrightness = 0.001f
+                    }
+                    wm.addView(view, params)
+                    dimOverlayView = view
+                    isDimmed = true
+                    Log.i(TAG, "Stealth Dim Mode ENABLED")
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to enable Stealth Dim Mode", e)
+                    isDimmed = false
+                }
+            } else {
+                removeDimOverlayInternal()
+                Log.i(TAG, "Stealth Dim Mode DISABLED")
+            }
+            notifyTouchStatus(true)
+        }
+    }
+
+    private fun removeDimOverlayInternal() {
+        val view = dimOverlayView ?: run {
+            isDimmed = false
+            return
+        }
+        try {
+            val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            wm.removeViewImmediate(view)
+        } catch (_: Exception) {
+        }
+        dimOverlayView = null
+        isDimmed = false
     }
 
     fun performTap(normX: Float, normY: Float, onResult: ((Boolean, String?) -> Unit)? = null) {
@@ -158,6 +226,7 @@ class RemoteControlAccessibilityService : AccessibilityService() {
                 mapOf(
                     "active" to ScreenMirrorService.isRunning,
                     "touchEnabled" to enabled,
+                    "dimmed" to isDimmed,
                     "reason" to "touch_status"
                 )
             )

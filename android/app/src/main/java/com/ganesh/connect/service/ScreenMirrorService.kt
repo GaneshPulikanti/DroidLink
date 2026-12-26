@@ -396,6 +396,7 @@ class ScreenMirrorService : Service() {
 
     private fun stopMirroring(reason: String) {
         if (!stopping.compareAndSet(false, true) && !isRunning) return
+        RemoteControlAccessibilityService.instance?.setScreenDim(false)
         releaseCaptureResources()
         isRunning = false
         notifyLocalListeners(false)
@@ -451,6 +452,7 @@ class ScreenMirrorService : Service() {
                 "width" to captureWidth,
                 "height" to captureHeight,
                 "touchEnabled" to RemoteControlAccessibilityService.isEnabled(this),
+                "dimmed" to (RemoteControlAccessibilityService.instance?.isDimmed == true),
                 "reason" to reason
             )
         )
