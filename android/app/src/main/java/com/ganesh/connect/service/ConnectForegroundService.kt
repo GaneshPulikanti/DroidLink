@@ -112,6 +112,9 @@ class ConnectForegroundService : Service() {
             "start_screen_share" -> requestScreenShareFromMac()
             "stop_screen_share" -> ScreenMirrorService.stop(this)
             "request_keyframe" -> ScreenMirrorService.requestKeyframe(this)
+            "screen_audio" -> {
+                ScreenMirrorService.audioEnabled = payload.get("enabled")?.asBoolean ?: true
+            }
             "screen_input" -> handleScreenInput(payload)
             "ring_phone" -> FindMyPhoneHelper.startRinging(this)
             "stop_ring" -> FindMyPhoneHelper.stopRinging(this)

@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { MonitorSmartphone } from 'lucide-react';
 
 const MAGIC = 0xd1;
+const AUDIO_MAGIC = 0xd2;
+const AUDIO_HEADER_SIZE = 8;
 const TYPE_CONFIG = 0x01;
 const TYPE_KEYFRAME = 0x02;
 const HEADER_SIZE = 12;
@@ -34,6 +36,7 @@ const H264ScreenCanvas = React.memo(function H264ScreenCanvas({
   api,
   active,
   touchEnabled,
+  audioEnabled = true,
   onMeta,
   onActiveChange,
   onInput,
@@ -52,6 +55,9 @@ const H264ScreenCanvas = React.memo(function H264ScreenCanvas({
   // Refs keep callbacks fresh without ever re-subscribing or re-rendering
   const activeRef = useRef(active);
   const touchEnabledRef = useRef(touchEnabled);
+  const audioEnabledRef = useRef(audioEnabled);
+  const audioCtxRef = useRef(null);
+  const nextPlayTimeRef = useRef(0);
   const onMetaRef = useRef(onMeta);
   const onActiveChangeRef = useRef(onActiveChange);
   const onInputRef = useRef(onInput);
@@ -78,6 +84,16 @@ const H264ScreenCanvas = React.memo(function H264ScreenCanvas({
   useEffect(() => {
     touchEnabledRef.current = touchEnabled;
   }, [touchEnabled]);
+
+  useEffect(() => {
+    audioEnabledRef.current = audioEnabled;
+    if (audioEnabled && audioCtxRef.current?.state === 'suspended') {
+      audioCtxRef.current.resume().catch(() => {});
+    }
+    if (!audioEnabled) {
+      nextPlayTimeRef.current = 0;
+    }
+  }, [audioEnabled]);
 
   useEffect(() => {
     onMetaRef.current = onMeta;
@@ -201,7 +217,50 @@ const H264ScreenCanvas = React.memo(function H264ScreenCanvas({
       if (bytes.byteLength <= HEADER_SIZE) return;
 
       const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-      if (view.getUint8(0) !== MAGIC) return;
+      const magic = view.getUint8(0);
+
+      // Live PCM app audio playback (0xD2 magic, 8-byte header + Int16LE mono PCM)
+      if (magic === AUDIO_MAGIC) {
+        if (!audioEnabledRef.current || bytes.byteLength <= AUDIO_HEADER_SIZE) return;
+        const sampleRate = view.getUint16(2, false) || 24000;
+        const pcmBytes = bytes.byteLength - AUDIO_HEADER_SIZE;
+        const sampleCount = Math.floor(pcmBytes / 2);
+        if (sampleCount <= 0) return;
+
+        try {
+          if (!audioCtxRef.current) {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (!AudioCtx) return;
+            audioCtxRef.current = new AudioCtx({ latencyHint: 'interactive' });
+          }
+          const ctx = audioCtxRef.current;
+          if (ctx.state === 'suspended') {
+            ctx.resume().catch(() => {});
+          }
+
+          const buffer = ctx.createBuffer(1, sampleCount, sampleRate);
+          const channel = buffer.getChannelData(0);
+          for (let i = 0; i < sampleCount; i++) {
+            channel[i] = view.getInt16(AUDIO_HEADER_SIZE + i * 2, true) / 32768;
+          }
+
+          const src = ctx.createBufferSource();
+          src.buffer = buffer;
+          src.connect(ctx.destination);
+
+          const now = ctx.currentTime;
+          if (nextPlayTimeRef.current < now || nextPlayTimeRef.current - now > 0.25) {
+            nextPlayTimeRef.current = now + 0.04;
+          }
+          src.start(nextPlayTimeRef.current);
+          nextPlayTimeRef.current += buffer.duration;
+        } catch {
+          // ignore transient audio glitches
+        }
+        return;
+      }
+
+      if (magic !== MAGIC) return;
 
       const type = view.getUint8(1);
       const width = view.getUint16(2, false);
@@ -279,6 +338,15 @@ const H264ScreenCanvas = React.memo(function H264ScreenCanvas({
       offVideo();
       resetDecoder();
       ctxRef.current = null;
+      if (audioCtxRef.current) {
+        try {
+          audioCtxRef.current.close();
+        } catch {
+          // ignore
+        }
+        audioCtxRef.current = null;
+      }
+      nextPlayTimeRef.current = 0;
     };
   }, [api, supported]);
 

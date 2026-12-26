@@ -212,6 +212,8 @@ export default function App() {
   // Native MediaProjection hardware H.264 screen mirroring (zero Developer Options)
   const [mirrorActive, setMirrorActive] = useState(false);
   const [mirrorTouchEnabled, setMirrorTouchEnabled] = useState(false);
+  const [mirrorAudioAvailable, setMirrorAudioAvailable] = useState(false);
+  const [mirrorAudioEnabled, setMirrorAudioEnabled] = useState(true);
   const [mirrorMeta, setMirrorMeta] = useState({ width: 0, height: 0, fps: 0 });
   const [screenMode, setScreenMode] = useState('native'); // 'native' | 'scrcpy'
 
@@ -362,6 +364,12 @@ export default function App() {
           setMirrorActive(Boolean(payload.active));
           if (typeof payload.touchEnabled === 'boolean') {
             setMirrorTouchEnabled(payload.touchEnabled);
+          }
+          if (typeof payload.audioAvailable === 'boolean') {
+            setMirrorAudioAvailable(payload.audioAvailable);
+          }
+          if (typeof payload.audioEnabled === 'boolean') {
+            setMirrorAudioEnabled(payload.audioEnabled);
           }
           if (!payload.active) {
             setMirrorMeta((prev) => ({ ...prev, fps: 0 }));
@@ -774,6 +782,15 @@ export default function App() {
     if (!connectedRef.current || !touchEnabledRef.current) return;
     await api?.sendCommand('screen_input', payload);
   }, [api]);
+
+  const handleToggleMirrorAudio = async () => {
+    const next = !mirrorAudioEnabled;
+    setMirrorAudioEnabled(next);
+    if (connected) {
+      await api?.sendCommand('screen_audio', { enabled: next });
+    }
+    notify(next ? 'Phone app audio ON' : 'Phone app audio muted');
+  };
 
   const handleRequestKeyframe = useCallback(() => {
     if (connectedRef.current) {
@@ -1519,12 +1536,25 @@ export default function App() {
                   api={api}
                   active={mirrorActive}
                   touchEnabled={mirrorTouchEnabled}
+                  audioEnabled={mirrorAudioEnabled}
                   onMeta={handleMirrorMeta}
                   onActiveChange={handleMirrorActiveChange}
                   onInput={sendScreenInput}
                   onRequestKeyframe={handleRequestKeyframe}
                   onNotify={notify}
                 />
+
+                <div className="row-sm" style={{ width: '100%' }}>
+                  <button
+                    className={`btn btn-sm ${mirrorAudioEnabled ? 'btn-primary' : ''}`}
+                    style={{ flex: 1 }}
+                    onClick={handleToggleMirrorAudio}
+                  >
+                    {mirrorAudioEnabled ? <Volume2 size={13} /> : <Volume1 size={13} />}
+                    {mirrorAudioEnabled ? 'App Audio: ON' : 'App Audio: Muted'}
+                    {mirrorActive && !mirrorAudioAvailable ? ' (grant Mic perm)' : ''}
+                  </button>
+                </div>
 
                 <div className="mirror-nav-bar">
                   <button

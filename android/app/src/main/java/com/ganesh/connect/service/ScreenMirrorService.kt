@@ -1,5 +1,7 @@
 package com.ganesh.connect.service
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
@@ -8,9 +10,14 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioPlaybackCaptureConfiguration
+import android.media.AudioRecord
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
@@ -27,6 +34,7 @@ import android.util.Log
 import android.view.Surface
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.ganesh.connect.net.ConnectSocketClient
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -53,8 +61,13 @@ class ScreenMirrorService : Service() {
     private var encoder: MediaCodec? = null
     private var inputSurface: Surface? = null
     private var drainThread: Thread? = null
+    private var audioRecord: AudioRecord? = null
+    private var audioThread: Thread? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val stopping = AtomicBoolean(false)
+
+    @Volatile
+    private var audioStreamingActive = false
 
     @Volatile
     private var keyframeRequested = false
@@ -202,7 +215,82 @@ class ScreenMirrorService : Service() {
             vdThread.quitSafely()
         }, "DroidLinkH264Drain").apply { start() }
 
-        Log.i(TAG, "Started zero-copy H.264 mirror ${targetW}x${targetH} @ ${TARGET_FPS}fps ${BITRATE_BPS / 1000}kbps")
+        startAudioCapture(projection)
+
+        Log.i(TAG, "Started zero-copy H.264 mirror ${targetW}x${targetH} @ ${TARGET_FPS}fps ${BITRATE_BPS / 1000}kbps (audio=$audioStreamingActive)")
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startAudioCapture(projection: MediaProjection) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val hasPerm = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasPerm) {
+            Log.w(TAG, "RECORD_AUDIO not granted — mirroring video without app audio")
+            audioStreamingActive = false
+            return
+        }
+
+        try {
+            val config = AudioPlaybackCaptureConfiguration.Builder(projection)
+                .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                .build()
+
+            val format = AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(AUDIO_SAMPLE_RATE)
+                .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                .build()
+
+            val minBuf = AudioRecord.getMinBufferSize(
+                AUDIO_SAMPLE_RATE,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            )
+            if (minBuf <= 0) return
+
+            val recorder = AudioRecord.Builder()
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(maxOf(minBuf, AUDIO_CHUNK_BYTES * 4))
+                .setAudioPlaybackCaptureConfig(config)
+                .build()
+
+            recorder.startRecording()
+            audioRecord = recorder
+            audioStreamingActive = true
+            sendStatus(true, "active")
+
+            audioThread = Thread({
+                val pcm = ByteArray(AUDIO_CHUNK_BYTES)
+                while (!stopping.get()) {
+                    val read = try {
+                        recorder.read(pcm, 0, pcm.size)
+                    } catch (_: Exception) {
+                        break
+                    }
+                    if (read <= 0) continue
+                    if (!audioEnabled || !ConnectSocketClient.isConnected) continue
+                    if (ConnectSocketClient.queuedBytes() > AUDIO_MAX_QUEUE_BYTES) continue
+
+                    val pkt = ByteBuffer.allocate(AUDIO_HEADER_SIZE + read).apply {
+                        order(ByteOrder.BIG_ENDIAN)
+                        put(AUDIO_MAGIC)
+                        put(1.toByte()) // mono
+                        putShort(AUDIO_SAMPLE_RATE.toShort())
+                        putInt((System.currentTimeMillis() and 0xFFFFFFFFL).toInt())
+                        put(pcm, 0, read)
+                    }
+                    ConnectSocketClient.sendBinary(pkt.array())
+                }
+            }, "DroidLinkAudio").apply { start() }
+        } catch (e: Exception) {
+            Log.w(TAG, "AudioPlaybackCapture unavailable: ${e.message}")
+            audioStreamingActive = false
+        }
     }
 
     private fun createConfiguredEncoder(width: Int, height: Int): MediaCodec {
@@ -406,6 +494,22 @@ class ScreenMirrorService : Service() {
 
     private fun releaseCaptureResources() {
         stopping.set(true)
+        audioStreamingActive = false
+        try {
+            audioRecord?.stop()
+        } catch (_: Exception) {
+        }
+        try {
+            audioThread?.join(300)
+        } catch (_: Exception) {
+        }
+        audioThread = null
+        try {
+            audioRecord?.release()
+        } catch (_: Exception) {
+        }
+        audioRecord = null
+
         try {
             drainThread?.join(400)
         } catch (_: Exception) {
@@ -451,6 +555,8 @@ class ScreenMirrorService : Service() {
                 "width" to captureWidth,
                 "height" to captureHeight,
                 "touchEnabled" to RemoteControlAccessibilityService.isEnabled(this),
+                "audioAvailable" to audioStreamingActive,
+                "audioEnabled" to audioEnabled,
                 "reason" to reason
             )
         )
@@ -509,10 +615,15 @@ class ScreenMirrorService : Service() {
         private const val EXTRA_RESULT_DATA = "result_data"
 
         private const val MAGIC: Byte = 0xD1.toByte()
+        private const val AUDIO_MAGIC: Byte = 0xD2.toByte()
         private const val TYPE_CONFIG: Byte = 0x01
         private const val TYPE_KEYFRAME: Byte = 0x02
         private const val TYPE_DELTA: Byte = 0x03
         private const val HEADER_SIZE = 12
+        private const val AUDIO_HEADER_SIZE = 8
+        private const val AUDIO_SAMPLE_RATE = 24_000
+        private const val AUDIO_CHUNK_BYTES = 1_920 // 40ms of 24kHz mono 16-bit PCM
+        private const val AUDIO_MAX_QUEUE_BYTES = 140_000L
 
         private const val MAX_LONG_SIDE_PX = 1280 // Crisp 576x1280 on 1080x2400 phones
         private const val BITRATE_BPS = 2_500_000 // 2.5 Mbps crisp UI/text without saturating Wi-Fi
@@ -523,6 +634,9 @@ class ScreenMirrorService : Service() {
         @Volatile
         var isRunning: Boolean = false
             private set
+
+        @Volatile
+        var audioEnabled: Boolean = true
 
         private val stateListeners = CopyOnWriteArraySet<(Boolean) -> Unit>()
 
