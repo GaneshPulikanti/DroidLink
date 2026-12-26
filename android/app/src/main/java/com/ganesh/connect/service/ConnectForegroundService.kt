@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -58,6 +60,10 @@ class ConnectForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == FindMyPhoneHelper.ACTION_STOP_RING) {
+            FindMyPhoneHelper.stopRinging(this)
+            return START_STICKY
+        }
         val store = PairingStore(this)
         val config = store.load()
         if (config != null) {
@@ -107,6 +113,45 @@ class ConnectForegroundService : Service() {
             "stop_screen_share" -> ScreenMirrorService.stop(this)
             "request_keyframe" -> ScreenMirrorService.requestKeyframe(this)
             "screen_input" -> handleScreenInput(payload)
+            "ring_phone" -> FindMyPhoneHelper.startRinging(this)
+            "stop_ring" -> FindMyPhoneHelper.stopRinging(this)
+            "clipboard_set" -> {
+                val text = payload.get("text")?.asString ?: return
+                handler.post {
+                    try {
+                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("DroidLink", text))
+                        ConnectSocketClient.send(
+                            "action_ack",
+                            mapOf("action" to "clipboard_set", "success" to true)
+                        )
+                    } catch (e: Exception) {
+                        ConnectSocketClient.send(
+                            "action_ack",
+                            mapOf("action" to "clipboard_set", "success" to false, "error" to (e.message ?: "Failed"))
+                        )
+                    }
+                }
+            }
+            "clipboard_get" -> {
+                handler.post {
+                    try {
+                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        val clip = cm.primaryClip
+                        val text = if (clip != null && clip.itemCount > 0) {
+                            clip.getItemAt(0).coerceToText(this)?.toString().orEmpty()
+                        } else {
+                            ""
+                        }
+                        ConnectSocketClient.send("clipboard_data", mapOf("text" to text))
+                    } catch (e: Exception) {
+                        ConnectSocketClient.send(
+                            "action_ack",
+                            mapOf("action" to "clipboard_get", "success" to false, "error" to (e.message ?: "Blocked in background"))
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -212,6 +257,7 @@ class ConnectForegroundService : Service() {
                     "reason" to "sync"
                 )
             )
+            ConnectSocketClient.send("find_phone_state", mapOf("ringing" to FindMyPhoneHelper.isRinging))
             ConnectNotificationListener.instance?.pushActiveNotifications()
         }.start()
     }
@@ -496,6 +542,7 @@ class ConnectForegroundService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             callCallback?.let { telephonyManager?.unregisterTelephonyCallback(it) }
         }
+        FindMyPhoneHelper.stopRinging(this)
         ConnectSocketClient.removeStatusListener(statusListener)
         ConnectSocketClient.disconnect()
         super.onDestroy()

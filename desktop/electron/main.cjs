@@ -3,10 +3,12 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { spawn, execFile } = require('node:child_process');
 const { ConnectWSServer, DEFAULT_PORT } = require('./wsServer.cjs');
 
 let mainWindow = null;
 let wsServer = null;
+let scrcpyProc = null;
 let lastRingingAlertAt = 0;
 
 function getConfigPath() {
@@ -40,6 +42,18 @@ function loadOrCreateConfig() {
 function saveConfig(config) {
   fs.mkdirSync(path.dirname(getConfigPath()), { recursive: true });
   fs.writeFileSync(getConfigPath(), JSON.stringify(config, null, 2), 'utf8');
+}
+
+function findBinary(name) {
+  const candidates = [
+    `/opt/homebrew/bin/${name}`,
+    `/usr/local/bin/${name}`,
+    `/usr/bin/${name}`,
+  ];
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+  return name;
 }
 
 function showNativeNotification({ title, body, otpCode }) {
@@ -145,26 +159,26 @@ app.whenReady().then(() => {
         const otp = event.payload.otpCode;
         showNativeNotification({
           title: otp ? `OTP ${otp} — ${sender}` : `SMS from ${sender}`,
-          body: event.payload.body || '',
+          body: otp ? `Click to copy ${otp}\n${event.payload.body}` : event.payload.body,
           otpCode: otp,
-        });
-      } else if (event.type === 'notification_posted') {
-        showNativeNotification({
-          title: `${event.payload.appName || 'Phone'} — ${event.payload.title || ''}`,
-          body: event.payload.text || '',
         });
       } else if (event.type === 'call_state' && event.payload.state === 'ringing') {
         const now = Date.now();
+        // Deduplicate when both PHONE_STATE and CATEGORY_CALL fire for the same ring
         if (now - lastRingingAlertAt > 4000) {
           lastRingingAlertAt = now;
-          const caller = event.payload.contactName || event.payload.number || 'Unknown caller';
           showNativeNotification({
-            title: `Incoming Call — ${caller}`,
-            body: 'Answer or decline in DroidLink.',
+            title: 'Incoming Call',
+            body: event.payload.contactName || event.payload.number || 'Incoming SIM call',
           });
         }
       } else if (event.type === 'call_state' && event.payload.state === 'idle') {
         lastRingingAlertAt = 0;
+      } else if (event.type === 'notification_posted') {
+        showNativeNotification({
+          title: `${event.payload.appName || 'Phone'}: ${event.payload.title || ''}`.trim(),
+          body: event.payload.text || '',
+        });
       }
     },
     onStatusChange: (status) => {
@@ -176,11 +190,12 @@ app.whenReady().then(() => {
   installAppMenu();
   createWindow();
 
-  // IPC Handlers — strictly scoped bridge between React UI and WebSocket
+  // IPC Handlers — strictly scoped bridge between React UI and OS/WebSocket
   ipcMain.handle('connect:get-status', () => ({
     connected: Boolean(wsServer.client && wsServer.client.readyState === 1),
     clientInfo: wsServer.clientInfo,
     pairing: wsServer.getPairingInfo(),
+    scrcpyRunning: Boolean(scrcpyProc),
   }));
 
   ipcMain.handle('connect:rotate-token', () => {
@@ -200,12 +215,228 @@ app.whenReady().then(() => {
     return { ok: true };
   });
 
+  ipcMain.handle('connect:read-clipboard', () => {
+    return clipboard.readText() || '';
+  });
+
+  ipcMain.handle('connect:check-tools', () => {
+    const adbPath = findBinary('adb');
+    const scrcpyPath = findBinary('scrcpy');
+    return {
+      adb: fs.existsSync(adbPath),
+      scrcpy: fs.existsSync(scrcpyPath),
+      adbPath,
+      scrcpyPath,
+    };
+  });
+
+  ipcMain.handle('connect:adb-discover', async () => {
+    const adbPath = findBinary('adb');
+    const run = (args) =>
+      new Promise((resolve) => {
+        execFile(adbPath, args, { timeout: 6000 }, (_err, stdout) => resolve(stdout || ''));
+      });
+
+    const [mdnsOut, devicesOut] = await Promise.all([
+      run(['mdns', 'services']),
+      run(['devices', '-l']),
+    ]);
+
+    const discovered = [];
+    for (const line of mdnsOut.split('\n')) {
+      const m = line.trim().match(/^(\S+)\s+(_adb-tls-(?:connect|pairing)\._tcp)\s+(\S+:\d+)$/);
+      if (m) {
+        discovered.push({
+          name: m[1],
+          kind: m[2].includes('pairing') ? 'pairing' : 'connect',
+          endpoint: m[3],
+        });
+      }
+    }
+
+    const devices = [];
+    for (const line of devicesOut.split('\n').slice(1)) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      const parts = trimmed.split(/\s+/);
+      const serial = parts[0];
+      const state = parts[1];
+      const modelMatch = trimmed.match(/model:(\S+)/);
+      if (serial && state) {
+        devices.push({
+          serial,
+          state,
+          model: modelMatch ? modelMatch[1] : serial,
+        });
+      }
+    }
+
+    return { ok: true, discovered, devices };
+  });
+
+  ipcMain.handle('connect:adb-pair', async (_evt, { endpoint, code }) => {
+    const ep = String(endpoint || '').trim();
+    const pin = String(code || '').trim();
+    if (!/^[a-zA-Z0-9._-]+:\d{2,5}$/.test(ep)) {
+      return { ok: false, error: 'Use pairing IP:PORT (e.g. 192.168.1.3:35835)' };
+    }
+    if (!/^\d{6}$/.test(pin)) {
+      return { ok: false, error: 'Enter the 6-digit pairing code shown on your phone' };
+    }
+    const adbPath = findBinary('adb');
+    return new Promise((resolve) => {
+      execFile(adbPath, ['pair', ep, pin], { timeout: 15000 }, (err, stdout, stderr) => {
+        const out = `${stdout || ''}\n${stderr || ''}`.trim();
+        if (err && !/successfully paired/i.test(out)) {
+          resolve({ ok: false, error: out || err.message });
+          return;
+        }
+        resolve({
+          ok: /successfully paired/i.test(out),
+          output: out,
+          error: /successfully paired/i.test(out) ? null : out,
+        });
+      });
+    });
+  });
+
+  ipcMain.handle('connect:adb-connect', async (_evt, endpoint) => {
+    const trimmed = String(endpoint || '').trim();
+    if (!/^[a-zA-Z0-9._-]+:\d{2,5}$/.test(trimmed)) {
+      return { ok: false, error: 'Use format IP:PORT (e.g. 192.168.1.3:44855)' };
+    }
+    const adbPath = findBinary('adb');
+    return new Promise((resolve) => {
+      execFile(adbPath, ['connect', trimmed], { timeout: 10000 }, (err, stdout, stderr) => {
+        if (err) {
+          resolve({ ok: false, error: stderr?.trim() || err.message });
+          return;
+        }
+        const out = (stdout || '').trim();
+        const ok = /connected to/i.test(out) && !/failed/i.test(out);
+        resolve({ ok, output: out, error: ok ? null : out });
+      });
+    });
+  });
+
+  ipcMain.handle('connect:stop-scrcpy', () => {
+    if (!scrcpyProc) return { ok: true, running: false };
+    try {
+      scrcpyProc.kill('SIGTERM');
+    } catch {
+      // ignore
+    }
+    scrcpyProc = null;
+    emitToRenderer('connect:scrcpy', { running: false });
+    return { ok: true, running: false };
+  });
+
+  ipcMain.handle('connect:launch-scrcpy', async (_evt, options = {}) => {
+    const scrcpyPath = findBinary('scrcpy');
+    if (!fs.existsSync(scrcpyPath)) {
+      return {
+        ok: false,
+        error: 'scrcpy is not installed yet. Run: brew install scrcpy',
+      };
+    }
+
+    if (scrcpyProc) {
+      return { ok: true, alreadyRunning: true };
+    }
+
+    // Auto-select the first online IP:PORT device (avoids ambiguity when mDNS alias is also listed).
+    // If none is connected yet, try auto-discovering via `adb mdns services` and connecting.
+    const adbPath = findBinary('adb');
+    const runAdb = (adbArgs, timeout = 5000) =>
+      new Promise((resolve) => {
+        execFile(adbPath, adbArgs, { timeout }, (_err, stdout) => resolve(stdout || ''));
+      });
+
+    let serial = options.serial && typeof options.serial === 'string' ? options.serial.trim() : '';
+    if (!serial) {
+      let devicesOut = await runAdb(['devices']);
+      let online = devicesOut
+        .split('\n')
+        .slice(1)
+        .map((l) => l.trim().split(/\s+/))
+        .filter((parts) => parts[0] && parts[1] === 'device')
+        .map((parts) => parts[0]);
+
+      if (online.length === 0) {
+        const mdnsOut = await runAdb(['mdns', 'services']);
+        const match = mdnsOut.match(/_adb-tls-connect\._tcp\s+(\S+:\d+)/);
+        if (match) {
+          await runAdb(['connect', match[1]], 8000);
+          devicesOut = await runAdb(['devices']);
+          online = devicesOut
+            .split('\n')
+            .slice(1)
+            .map((l) => l.trim().split(/\s+/))
+            .filter((parts) => parts[0] && parts[1] === 'device')
+            .map((parts) => parts[0]);
+        }
+      }
+
+      serial = online.find((s) => /^\d+\.\d+\.\d+\.\d+:\d+$/.test(s)) || online[0] || '';
+    }
+
+    if (!serial && !options.tcpip) {
+      return {
+        ok: false,
+        error:
+          'No phone connected to adb. Turn ON Wireless Debugging on your phone (or plug in USB), then try again.',
+      };
+    }
+
+    const args = ['--window-title=DroidLink — Android Screen', '--shortcut-mod=lsuper'];
+    if (options.turnScreenOff) {
+      args.push('--turn-screen-off');
+    }
+    if (serial) {
+      args.push('-s', serial);
+    } else if (options.tcpip) {
+      args.push('--tcpip');
+    }
+
+    try {
+      let stderrBuf = '';
+      scrcpyProc = spawn(scrcpyPath, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+      scrcpyProc.stderr?.on('data', (chunk) => {
+        stderrBuf = (stderrBuf + chunk.toString('utf8')).slice(-600);
+      });
+      emitToRenderer('connect:scrcpy', { running: true });
+      scrcpyProc.on('exit', (code) => {
+        const lastLine = stderrBuf.trim().split('\n').filter(Boolean).pop();
+        scrcpyProc = null;
+        emitToRenderer('connect:scrcpy', {
+          running: false,
+          error: code && code !== 0 ? lastLine || `scrcpy exited with code ${code}` : undefined,
+        });
+      });
+      scrcpyProc.on('error', (err) => {
+        scrcpyProc = null;
+        emitToRenderer('connect:scrcpy', { running: false, error: err.message });
+      });
+      return { ok: true };
+    } catch (err) {
+      scrcpyProc = null;
+      return { ok: false, error: err.message };
+    }
+  });
+
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
 });
 
 app.on('before-quit', () => {
+  if (scrcpyProc) {
+    try {
+      scrcpyProc.kill();
+    } catch {
+      // ignore
+    }
+  }
   if (wsServer) wsServer.stop();
 });
 

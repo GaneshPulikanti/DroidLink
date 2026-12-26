@@ -6,6 +6,13 @@ contextBridge.exposeInMainWorld('connectAPI', {
   rotateToken: () => ipcRenderer.invoke('connect:rotate-token'),
   sendCommand: (type, payload) => ipcRenderer.invoke('connect:send-command', { type, payload }),
   copyText: (text) => ipcRenderer.invoke('connect:copy-text', text),
+  readClipboard: () => ipcRenderer.invoke('connect:read-clipboard'),
+  checkTools: () => ipcRenderer.invoke('connect:check-tools'),
+  adbDiscover: () => ipcRenderer.invoke('connect:adb-discover'),
+  adbPair: (endpoint, code) => ipcRenderer.invoke('connect:adb-pair', { endpoint, code }),
+  adbConnect: (endpoint) => ipcRenderer.invoke('connect:adb-connect', endpoint),
+  launchScrcpy: (options) => ipcRenderer.invoke('connect:launch-scrcpy', options),
+  stopScrcpy: () => ipcRenderer.invoke('connect:stop-scrcpy'),
 
   onEvent: (callback) => {
     const handler = (_evt, data) => callback(data);
@@ -16,6 +23,11 @@ contextBridge.exposeInMainWorld('connectAPI', {
     const handler = (_evt, data) => callback(data);
     ipcRenderer.on('connect:status', handler);
     return () => ipcRenderer.removeListener('connect:status', handler);
+  },
+  onScrcpy: (callback) => {
+    const handler = (_evt, data) => callback(data);
+    ipcRenderer.on('connect:scrcpy', handler);
+    return () => ipcRenderer.removeListener('connect:scrcpy', handler);
   },
   onVideoFrame: (callback) => {
     const handler = (_evt, buf) => callback(buf);

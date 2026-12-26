@@ -172,6 +172,23 @@ export default function App() {
   const [mirrorActive, setMirrorActive] = useState(false);
   const [mirrorTouchEnabled, setMirrorTouchEnabled] = useState(false);
   const [mirrorMeta, setMirrorMeta] = useState({ width: 0, height: 0, fps: 0 });
+  const [screenMode, setScreenMode] = useState('native'); // 'native' | 'scrcpy'
+
+  // Forgotten-phone tools (100% screen-OFF, zero Developer Options)
+  const [phoneRinging, setPhoneRinging] = useState(false);
+  const [clipText, setClipText] = useState('');
+
+  // Optional Pro Screen-Off Mode (scrcpy -S via Wireless Debugging / USB)
+  const [tools, setTools] = useState({ adb: false, scrcpy: false });
+  const [adbEndpoint, setAdbEndpoint] = useState('');
+  const [adbPairEndpoint, setAdbPairEndpoint] = useState('');
+  const [adbPairCode, setAdbPairCode] = useState('');
+  const [adbStatus, setAdbStatus] = useState('');
+  const [adbPairStatus, setAdbPairStatus] = useState('');
+  const [adbDiscovered, setAdbDiscovered] = useState([]);
+  const [adbDevices, setAdbDevices] = useState([]);
+  const [turnScreenOff, setTurnScreenOff] = useState(true);
+  const [scrcpyRunning, setScrcpyRunning] = useState(false);
 
   const [toast, setToast] = useState('');
   const [copiedOtp, setCopiedOtp] = useState('');
@@ -201,6 +218,7 @@ export default function App() {
       setConnected(s.connected);
       setClientInfo(s.clientInfo);
       setPairing(s.pairing);
+      setScrcpyRunning(Boolean(s.scrcpyRunning));
       if (s.connected && s.clientInfo?.deviceName) {
         setDeviceStatus((prev) => ({ ...prev, deviceName: s.clientInfo.deviceName }));
         if (!didInitialRoute) {
@@ -208,6 +226,10 @@ export default function App() {
           setTab('messages');
         }
       }
+    });
+
+    api.checkTools?.().then((t) => {
+      if (t) setTools(t);
     });
 
     const offStatus = api.onStatus((s) => {
@@ -225,6 +247,13 @@ export default function App() {
         notify('Phone disconnected');
       }
     });
+
+    const offScrcpy = api.onScrcpy
+      ? api.onScrcpy((s) => {
+          setScrcpyRunning(Boolean(s.running));
+          if (s.error) notify(`scrcpy error: ${s.error}`);
+        })
+      : () => {};
 
     const offEvent = api.onEvent((evt) => {
       const { type, payload } = evt;
@@ -293,8 +322,21 @@ export default function App() {
         case 'action_ack':
           if (payload.action === 'reply_notification') {
             notify(payload.success ? 'Reply sent!' : `Reply failed: ${payload.error || 'error'}`);
+          } else if (payload.action === 'clipboard_set') {
+            notify(payload.success ? 'Copied to phone clipboard!' : `Clipboard failed: ${payload.error || 'error'}`);
           } else if (!payload.success) {
             notify(`Action failed: ${payload.error || payload.action}`);
+          }
+          break;
+        case 'find_phone_state':
+          setPhoneRinging(Boolean(payload.ringing));
+          break;
+        case 'clipboard_data':
+          if (typeof payload.text === 'string' && payload.text) {
+            api.copyText(payload.text);
+            notify('Pulled phone clipboard to Mac!');
+          } else {
+            notify('Phone clipboard is empty (or blocked while locked)');
           }
           break;
         case 'server_error':
@@ -307,6 +349,7 @@ export default function App() {
 
     return () => {
       offStatus();
+      offScrcpy();
       offEvent();
     };
   }, [api]);
@@ -506,6 +549,105 @@ export default function App() {
     const next = await api.rotateToken();
     setPairing(next);
     notify('Generated new pairing QR code');
+  };
+
+  const handleToggleFindPhone = async () => {
+    if (!connected) {
+      notify('Connect your phone first');
+      return;
+    }
+    const cmd = phoneRinging ? 'stop_ring' : 'ring_phone';
+    const res = await api.sendCommand(cmd, {});
+    if (res?.ok) {
+      setPhoneRinging(!phoneRinging);
+      notify(phoneRinging ? 'Stopped phone alarm' : 'Ringing phone at max volume (even on Silent)!');
+    } else if (res?.error) {
+      notify(res.error);
+    }
+  };
+
+  const handleSendClipboardToPhone = async (e) => {
+    e?.preventDefault();
+    if (!connected) {
+      notify('Connect your phone first');
+      return;
+    }
+    let text = clipText;
+    if (!text && api?.readClipboard) {
+      text = await api.readClipboard();
+    }
+    if (!text) {
+      notify('Nothing copied on Mac clipboard yet');
+      return;
+    }
+    const res = await api.sendCommand('clipboard_set', { text });
+    if (res?.ok) {
+      setClipText('');
+    } else if (res?.error) {
+      notify(res.error);
+    }
+  };
+
+  const handleAdbDiscover = async () => {
+    if (!api?.adbDiscover) return;
+    setAdbStatus('Scanning local Wi-Fi...');
+    const res = await api.adbDiscover();
+    setAdbDiscovered(res.discovered || []);
+    setAdbDevices(res.devices || []);
+    const connectFound = (res.discovered || []).find((d) => d.kind === 'connect');
+    const pairFound = (res.discovered || []).find((d) => d.kind === 'pairing');
+    if (connectFound) setAdbEndpoint(connectFound.endpoint);
+    if (pairFound) setAdbPairEndpoint(pairFound.endpoint);
+    const online = (res.devices || []).filter((d) => d.state === 'device').length;
+    setAdbStatus(
+      online > 0
+        ? `${online} device connection(s) active`
+        : connectFound
+          ? `Found phone at ${connectFound.endpoint}`
+          : 'No Wireless Debugging phones found yet — enable it on your phone.'
+    );
+  };
+
+  const handleAdbPair = async (e) => {
+    e.preventDefault();
+    if (!adbPairEndpoint.trim() || !adbPairCode.trim()) return;
+    setAdbPairStatus('Pairing...');
+    const res = await api.adbPair(adbPairEndpoint, adbPairCode);
+    setAdbPairStatus(res.ok ? `Paired! ${res.output}` : `Failed: ${res.error}`);
+    if (res.ok) {
+      setAdbPairCode('');
+      notify('Phone paired successfully!');
+      handleAdbDiscover();
+    }
+  };
+
+  const handleAdbConnect = async (e) => {
+    e.preventDefault();
+    if (!adbEndpoint.trim()) return;
+    setAdbStatus('Connecting...');
+    const res = await api.adbConnect(adbEndpoint);
+    setAdbStatus(res.ok ? `Connected: ${res.output}` : `Failed: ${res.error}`);
+    if (res.ok) handleAdbDiscover();
+  };
+
+  const handleLaunchScrcpy = async () => {
+    const res = await api.launchScrcpy({
+      // Let main.cjs auto-discover fresh port unless user just confirmed a live connection
+      serial: adbEndpoint.trim() && /device connection\(s\) active|Connected:/i.test(adbStatus)
+        ? adbEndpoint.trim()
+        : undefined,
+      turnScreenOff,
+    });
+    if (!res.ok) {
+      notify(res.error);
+    } else {
+      notify(res.alreadyRunning ? 'scrcpy mirror is already open' : 'Launching Pro Screen-Off mirror (scrcpy)...');
+    }
+  };
+
+  const handleStopScrcpy = async () => {
+    await api.stopScrcpy();
+    notify('scrcpy mirror stopped');
   };
 
   const handleStartNativeMirror = async () => {
@@ -980,6 +1122,22 @@ export default function App() {
 
         {tab === 'screen' && (
           <div className="content scrollable">
+            <div className="row-sm" style={{ marginBottom: 14, flexWrap: 'wrap' }}>
+              <button
+                className={`btn btn-sm ${screenMode === 'native' ? 'btn-primary' : ''}`}
+                onClick={() => setScreenMode('native')}
+              >
+                Standard (No Dev Options)
+              </button>
+              <button
+                className={`btn btn-sm ${screenMode === 'scrcpy' ? 'btn-primary' : ''}`}
+                onClick={() => setScreenMode('scrcpy')}
+              >
+                Pro Screen-Off (scrcpy -S)
+              </button>
+            </div>
+
+            {screenMode === 'native' ? (
             <div className="mirror-layout">
               <div className="card mirror-viewer-card">
                 <div className="device-row" style={{ width: '100%' }}>
@@ -1052,9 +1210,38 @@ export default function App() {
 
               <div className="stack-sm">
                 <div className="card stack-sm">
-                  <h3 style={{ fontSize: 15 }}>How Hardware H.264 Mirroring Works</h3>
+                  <h3 style={{ fontSize: 15 }}>Screen-Off Tools (Works While Locked!)</h3>
+                  <p style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.45 }}>
+                    Works even when your phone is forgotten at home, locked, and on the charger — no Developer Options needed.
+                  </p>
+                  <div className="row-sm">
+                    <button
+                      className={`btn ${phoneRinging ? 'btn-danger' : 'btn-primary'}`}
+                      style={{ flex: 1 }}
+                      onClick={handleToggleFindPhone}
+                      disabled={!connected}
+                    >
+                      <Bell size={14} />
+                      {phoneRinging ? 'Stop Ringing' : 'Find My Phone (Ring Loud)'}
+                    </button>
+                  </div>
+                  <form className="row-sm" onSubmit={handleSendClipboardToPhone}>
+                    <input
+                      className="input"
+                      placeholder="Text to send to phone clipboard (or leave blank to send Mac's clipboard)"
+                      value={clipText}
+                      onChange={(e) => setClipText(e.target.value)}
+                    />
+                    <button className="btn btn-sm" type="submit" disabled={!connected}>
+                      <Copy size={12} /> Push
+                    </button>
+                  </form>
+                </div>
+
+                <div className="card stack-sm">
+                  <h3 style={{ fontSize: 15 }}>Standard Mode — Hardware H.264</h3>
                   <p style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.5 }}>
-                    Zero-copy <strong>MediaCodec H.264</strong> over a direct binary WebSocket (<code>TCP_NODELAY</code>), decoded on Mac hardware via <strong>WebCodecs VideoDecoder</strong> — crisp video &amp; fast response with <strong>Developer Options OFF</strong>.
+                    Zero-copy <strong>MediaCodec H.264</strong> decoded on Mac hardware via <strong>WebCodecs VideoDecoder</strong> — crisp video with <strong>Developer Options OFF</strong>.
                   </p>
                   <div className="kv-row">
                     <span>Developer Options</span>
@@ -1075,11 +1262,120 @@ export default function App() {
                     <span className="pill-ok">No (Local Wi-Fi / Hotspot)</span>
                   </div>
                   <div className="note-box">
-                    Works <strong>100% offline</strong> on your home Wi-Fi or phone hotspot — zero cloud servers. To access your phone from anywhere on mobile data, use the <strong>Tailscale</strong> IP on the Pair Phone page.
+                    Need to <strong>unlock your passcode with the physical phone screen turned OFF</strong>? Switch to <strong>Pro Screen-Off (scrcpy -S)</strong> above.
                   </div>
                 </div>
               </div>
             </div>
+            ) : (
+            <div className="screen-grid">
+              <div className="card stack-sm">
+                <h3 style={{ fontSize: 15 }}>Pro Screen-Off Mode (scrcpy -S)</h3>
+                <p style={{ fontSize: 13, color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                  Powers OFF your phone&apos;s physical OLED panel while giving you 60 FPS control, keyboard typing, and passcode unlock from your Mac.
+                </p>
+                <div className="kv-row">
+                  <span>adb</span>
+                  <span className={tools.adb ? 'pill-ok' : 'pill-warn'}>
+                    {tools.adb ? 'Installed' : 'Missing'}
+                  </span>
+                </div>
+                <div className="kv-row">
+                  <span>scrcpy</span>
+                  <span className={tools.scrcpy ? 'pill-ok' : 'pill-warn'}>
+                    {tools.scrcpy ? 'Installed' : 'Not installed'}
+                  </span>
+                </div>
+                {!tools.scrcpy && (
+                  <div className="code-line">brew install scrcpy</div>
+                )}
+                <label className="row-sm" style={{ fontSize: 13, cursor: 'pointer', marginTop: 4 }}>
+                  <input
+                    type="checkbox"
+                    checked={turnScreenOff}
+                    onChange={(e) => setTurnScreenOff(e.target.checked)}
+                  />
+                  <span>Turn phone screen OFF while mirroring (<code>-S</code>)</span>
+                </label>
+                <div className="row-sm" style={{ marginTop: 6 }}>
+                  <button className="btn btn-primary" style={{ flex: 1 }} onClick={handleLaunchScrcpy}>
+                    <MonitorSmartphone size={14} />
+                    {scrcpyRunning ? 'scrcpy Running' : 'Launch Phone Screen'}
+                  </button>
+                  {scrcpyRunning && (
+                    <button className="btn btn-danger" onClick={handleStopScrcpy}>
+                      Stop
+                    </button>
+                  )}
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
+                  Shortcuts: <strong>Left Cmd + O</strong> (screen off) · <strong>Left Cmd + Shift + O</strong> (screen on)
+                </div>
+              </div>
+
+              <div className="card stack-sm">
+                <div className="device-row">
+                  <h3 style={{ fontSize: 15 }}>Wireless Debugging</h3>
+                  <button className="btn btn-sm" onClick={handleAdbDiscover}>
+                    <RefreshCw size={12} /> Auto-Find Phone
+                  </button>
+                </div>
+                <p style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.45 }}>
+                  On Android: <strong>Developer Options → Wireless Debugging</strong>. Click <strong>Auto-Find</strong> to fill the IP &amp; port automatically.
+                </p>
+                <form className="row-sm" onSubmit={handleAdbConnect}>
+                  <input
+                    className="input"
+                    placeholder="Connect IP:PORT (e.g. 192.168.1.3:44855)"
+                    value={adbEndpoint}
+                    onChange={(e) => setAdbEndpoint(e.target.value)}
+                  />
+                  <button className="btn" type="submit">Connect</button>
+                </form>
+                {adbStatus && (
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{adbStatus}</div>
+                )}
+
+                <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, marginTop: 4 }} className="stack-sm">
+                  <div style={{ fontSize: 12, fontWeight: 600 }}>First-Time Pairing (6-digit code)</div>
+                  <form className="stack-sm" onSubmit={handleAdbPair}>
+                    <div className="row-sm">
+                      <input
+                        className="input"
+                        placeholder="Pairing IP:PORT"
+                        value={adbPairEndpoint}
+                        onChange={(e) => setAdbPairEndpoint(e.target.value)}
+                      />
+                      <input
+                        className="input"
+                        style={{ maxWidth: 110 }}
+                        placeholder="6-digit code"
+                        value={adbPairCode}
+                        onChange={(e) => setAdbPairCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      />
+                      <button className="btn" type="submit">Pair</button>
+                    </div>
+                  </form>
+                  {adbPairStatus && (
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{adbPairStatus}</div>
+                  )}
+                </div>
+
+                {adbDevices.filter((d) => d.state === 'device').length > 0 && (
+                  <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
+                    {adbDevices
+                      .filter((d) => d.state === 'device')
+                      .slice(0, 2)
+                      .map((d) => (
+                        <div key={d.serial} className="mono">
+                          ● {d.model} — {d.serial}
+                        </div>
+                      ))}
+                  </div>
+                )}
+              </div>
+            </div>
+            )}
           </div>
         )}
 
