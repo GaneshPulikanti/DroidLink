@@ -851,9 +851,9 @@ export default function App() {
       <aside className="sidebar">
         <div className="brand">
           <div className="brand-icon">
-            <Smartphone size={17} />
+            <img src="./droidlink-logo.png" alt="DroidLink" className="brand-logo-img" />
           </div>
-          <span>DroidLink</span>
+          <span>Droid<span className="brand-accent">Link</span></span>
         </div>
 
         <div className="device-card">
@@ -1012,7 +1012,7 @@ export default function App() {
             <div className="dash-hero card">
               <div className="row-sm" style={{ gap: 14 }}>
                 <div className="dash-hero-icon">
-                  <Smartphone size={22} />
+                  <img src="./droidlink-logo.png" alt="DroidLink" className="brand-logo-img" />
                 </div>
                 <div>
                   <div style={{ fontSize: 16, fontWeight: 700 }}>{deviceStatus.deviceName}</div>

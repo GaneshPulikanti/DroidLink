@@ -70,13 +70,15 @@ function showNativeNotification({ title, body, otpCode }) {
 }
 
 function createWindow() {
+  const iconPath = path.join(__dirname, '..', 'public', 'droidlink-logo.png');
   mainWindow = new BrowserWindow({
-    width: 1180,
-    height: 760,
-    minWidth: 920,
-    minHeight: 620,
-    backgroundColor: '#0f1115',
+    width: 1200,
+    height: 780,
+    minWidth: 940,
+    minHeight: 640,
+    backgroundColor: '#EDE0FB',
     titleBarStyle: 'hiddenInset',
+    icon: fs.existsSync(iconPath) ? iconPath : undefined,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -84,6 +86,14 @@ function createWindow() {
       sandbox: true,
     },
   });
+
+  if (process.platform === 'darwin' && app.dock && fs.existsSync(iconPath)) {
+    try {
+      app.dock.setIcon(iconPath);
+    } catch {
+      // ignore
+    }
+  }
 
   if (process.env.NODE_ENV === 'development') {
     mainWindow.loadURL('http://localhost:5173');
