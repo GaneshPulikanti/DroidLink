@@ -36,6 +36,7 @@ import {
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import H264ScreenCanvas from './H264ScreenCanvas.jsx';
+import MusicPlayerCard from './MusicPlayerCard.jsx';
 
 const DEMO_MESSAGES = [
   {
@@ -199,8 +200,13 @@ export default function App() {
     active: false,
     title: '',
     artist: '',
+    album: '',
     appName: '',
     isPlaying: false,
+    durationMs: 0,
+    positionMs: 0,
+    updatedAt: 0,
+    coverArt: '',
   });
   const [calls, setCalls] = useState([]);
   const [sims, setSims] = useState([]);
@@ -418,7 +424,7 @@ export default function App() {
           }
           break;
         case 'media_state':
-          setMediaState({
+          setMediaState((prev) => ({
             active: Boolean(payload.active),
             title: payload.title || '',
             artist: payload.artist || '',
@@ -426,7 +432,16 @@ export default function App() {
             appName: payload.appName || '',
             isPlaying: Boolean(payload.isPlaying),
             durationMs: payload.durationMs || 0,
-          });
+            positionMs: payload.positionMs || 0,
+            updatedAt: payload.updatedAt || Date.now(),
+            // Preserve cached cover art if Android omitted unchanged image bytes
+            coverArt:
+              typeof payload.coverArt === 'string'
+                ? payload.coverArt
+                : prev.title === (payload.title || '')
+                  ? prev.coverArt
+                  : '',
+          }));
           break;
         case 'server_error':
           notify(`Server error: ${payload.message}`);
@@ -491,8 +506,13 @@ export default function App() {
       active: true,
       title: 'Starboy',
       artist: 'The Weeknd, Daft Punk',
+      album: 'Starboy (Deluxe)',
       appName: 'Spotify',
       isPlaying: true,
+      durationMs: 230000,
+      positionMs: 105000,
+      updatedAt: Date.now(),
+      coverArt: '',
     });
     setSelectedAddress('VK-HDFCBK');
     setTab('dashboard');
@@ -671,16 +691,19 @@ export default function App() {
     setExpandedNotifs((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
-  const handleMediaControl = async (action) => {
+  const handleMediaControl = async (action, positionMs = null) => {
     if (demoMode && !connected) {
       if (action === 'play_pause') {
-        setMediaState((prev) => ({ ...prev, isPlaying: !prev.isPlaying }));
+        setMediaState((prev) => ({ ...prev, isPlaying: !prev.isPlaying, updatedAt: Date.now() }));
+      } else if (action === 'seek' && positionMs !== null) {
+        setMediaState((prev) => ({ ...prev, positionMs, updatedAt: Date.now() }));
       } else {
         notify(`Demo media: ${action}`);
       }
       return;
     }
-    const res = await api?.sendCommand('media_control', { action });
+    const payload = positionMs !== null ? { action, positionMs } : { action };
+    const res = await api?.sendCommand('media_control', payload);
     if (res && !res.ok) notify(res.error);
   };
 
@@ -1128,40 +1151,14 @@ export default function App() {
             </div>
 
             {mediaState.active && (
-              <div className="media-card" style={{ marginTop: 14 }}>
-                <div className="row-sm" style={{ minWidth: 0, flex: 1 }}>
-                  <div className="media-art">
-                    <Music size={18} />
-                  </div>
-                  <div style={{ minWidth: 0 }}>
-                    <div className="media-title">{mediaState.title || 'Playing media'}</div>
-                    <div className="media-sub">
-                      {[mediaState.artist, mediaState.appName].filter(Boolean).join(' · ') || 'Phone Audio'}
-                    </div>
-                  </div>
-                </div>
-                <div className="media-controls">
-                  <button className="btn btn-sm" title="Volume down" onClick={() => handleMediaControl('vol_down')}>
-                    <Volume1 size={14} />
-                  </button>
-                  <button className="btn btn-sm" title="Previous" onClick={() => handleMediaControl('prev')}>
-                    <SkipBack size={14} />
-                  </button>
-                  <button
-                    className="btn btn-primary btn-sm"
-                    title={mediaState.isPlaying ? 'Pause' : 'Play'}
-                    onClick={() => handleMediaControl('play_pause')}
-                  >
-                    {mediaState.isPlaying ? <Pause size={14} /> : <Play size={14} />}
-                  </button>
-                  <button className="btn btn-sm" title="Next" onClick={() => handleMediaControl('next')}>
-                    <SkipForward size={14} />
-                  </button>
-                  <button className="btn btn-sm" title="Volume up" onClick={() => handleMediaControl('vol_up')}>
-                    <Volume2 size={14} />
-                  </button>
-                </div>
-              </div>
+              <MusicPlayerCard
+                media={mediaState}
+                deviceName={deviceStatus.deviceName}
+                onControl={handleMediaControl}
+                onCopyInfo={(text) => text && handleCopy(text)}
+                onSync={() => api?.sendCommand('request_sync', {})}
+                style={{ marginTop: 16 }}
+              />
             )}
 
             <div className="dash-grid" style={{ marginTop: 14 }}>
@@ -1423,40 +1420,14 @@ export default function App() {
         {tab === 'notifications' && (
           <div className="content scrollable">
             {mediaState.active && (
-              <div className="media-card" style={{ marginBottom: 14, maxWidth: 760 }}>
-                <div className="row-sm" style={{ minWidth: 0, flex: 1 }}>
-                  <div className="media-art">
-                    <Music size={18} />
-                  </div>
-                  <div style={{ minWidth: 0 }}>
-                    <div className="media-title">{mediaState.title || 'Playing media'}</div>
-                    <div className="media-sub">
-                      {[mediaState.artist, mediaState.appName].filter(Boolean).join(' · ') || 'Phone Audio'}
-                    </div>
-                  </div>
-                </div>
-                <div className="media-controls">
-                  <button className="btn btn-sm" title="Volume down" onClick={() => handleMediaControl('vol_down')}>
-                    <Volume1 size={14} />
-                  </button>
-                  <button className="btn btn-sm" title="Previous" onClick={() => handleMediaControl('prev')}>
-                    <SkipBack size={14} />
-                  </button>
-                  <button
-                    className="btn btn-primary btn-sm"
-                    title={mediaState.isPlaying ? 'Pause' : 'Play'}
-                    onClick={() => handleMediaControl('play_pause')}
-                  >
-                    {mediaState.isPlaying ? <Pause size={14} /> : <Play size={14} />}
-                  </button>
-                  <button className="btn btn-sm" title="Next" onClick={() => handleMediaControl('next')}>
-                    <SkipForward size={14} />
-                  </button>
-                  <button className="btn btn-sm" title="Volume up" onClick={() => handleMediaControl('vol_up')}>
-                    <Volume2 size={14} />
-                  </button>
-                </div>
-              </div>
+              <MusicPlayerCard
+                media={mediaState}
+                deviceName={deviceStatus.deviceName}
+                onControl={handleMediaControl}
+                onCopyInfo={(text) => text && handleCopy(text)}
+                onSync={() => api?.sendCommand('request_sync', {})}
+                style={{ marginBottom: 16 }}
+              />
             )}
 
             {notifications.length === 0 ? (

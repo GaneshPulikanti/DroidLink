@@ -126,7 +126,12 @@ class ConnectForegroundService : Service() {
             "stop_ring" -> FindMyPhoneHelper.stopRinging(this)
             "media_control" -> {
                 val action = payload.get("action")?.asString ?: return
-                val (ok, err) = MediaSessionHelper.control(this, action)
+                val positionMs = if (payload.has("positionMs") && !payload.get("positionMs").isJsonNull) {
+                    payload.get("positionMs").asLong
+                } else {
+                    null
+                }
+                val (ok, err) = MediaSessionHelper.control(this, action, positionMs)
                 if (!ok) {
                     ConnectSocketClient.send(
                         "action_ack",

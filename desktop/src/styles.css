@@ -1156,3 +1156,312 @@ button, input, textarea {
   background: #fff;
   color: var(--accent-dark);
 }
+
+/* =====================================================================
+ * Asymmetric Capsule Music Player (inspired by user reference, themed
+ * in DroidLink's pastel cream, espresso plum & fox-orange palette)
+ * ===================================================================== */
+.mp-shell {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  max-width: 610px;
+  width: 100%;
+  transition: padding-left 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mp-shell.drawer-open {
+  padding-left: 52px;
+}
+
+.mp-drawer {
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 58px;
+  border-radius: 22px 0 0 22px;
+  background: linear-gradient(180deg, #f39552 0%, #df6b29 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-evenly;
+  padding: 8px 6px 8px 0;
+  box-shadow: 0 12px 26px rgba(217, 100, 36, 0.26);
+  opacity: 0;
+  transform: translateX(18px);
+  pointer-events: none;
+  transition: opacity 0.24s ease, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  z-index: 1;
+}
+
+.mp-shell.drawer-open .mp-drawer {
+  opacity: 1;
+  transform: translateX(0);
+  pointer-events: auto;
+}
+
+.mp-drawer-btn {
+  width: 34px;
+  height: 34px;
+  border: none;
+  border-radius: 11px;
+  background: transparent;
+  color: #fffcf6;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.12s ease;
+}
+
+.mp-drawer-btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+  transform: scale(1.06);
+}
+
+.mp-card {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  background: var(--cream);
+  border: 1.5px solid rgba(255, 255, 255, 0.95);
+  border-radius: 26px 999px 999px 26px;
+  padding: 18px 18px 18px 14px;
+  box-shadow: 0 14px 36px rgba(102, 74, 158, 0.12), 0 4px 12px rgba(217, 100, 36, 0.06);
+}
+
+.mp-menu-toggle {
+  align-self: flex-start;
+  margin-top: 4px;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s ease;
+}
+
+.mp-menu-toggle:hover {
+  background: var(--accent-soft);
+}
+
+.mp-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding-right: 4px;
+}
+
+.mp-source {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  color: var(--text-subtle);
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mp-title {
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--text);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mp-artist {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mp-album {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-subtle);
+  margin-top: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mp-progress-wrap {
+  margin-top: 12px;
+}
+
+.mp-progress-track {
+  position: relative;
+  height: 5px;
+  border-radius: 99px;
+  background: rgba(236, 124, 56, 0.18);
+  cursor: pointer;
+}
+
+.mp-progress-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #f59c5b, #df6b29);
+}
+
+.mp-progress-thumb {
+  position: absolute;
+  top: 50%;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #df6b29;
+  border: 2.5px solid #fffcf6;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 2px 8px rgba(217, 100, 36, 0.45);
+}
+
+.mp-times {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-subtle);
+  margin-top: 6px;
+}
+
+.mp-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.mp-icon-ghost {
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.12s ease;
+}
+
+.mp-icon-ghost:hover {
+  background: var(--accent-soft);
+  transform: scale(1.08);
+}
+
+.mp-circle-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  background: var(--cream);
+  color: var(--accent-dark);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, transform 0.12s ease, box-shadow 0.15s ease;
+}
+
+.mp-circle-btn:hover {
+  background: var(--accent-soft);
+  transform: translateY(-1px);
+}
+
+.mp-play-btn {
+  width: 48px;
+  height: 48px;
+  border-width: 2.5px;
+  box-shadow: 0 6px 16px rgba(217, 100, 36, 0.22);
+}
+
+.mp-play-btn:hover {
+  background: linear-gradient(135deg, #f2924c, #df6b29);
+  color: #fff;
+  border-color: transparent;
+  box-shadow: 0 8px 20px rgba(217, 100, 36, 0.34);
+}
+
+.mp-disc-ring {
+  width: 152px;
+  height: 152px;
+  border-radius: 50%;
+  padding: 6px;
+  background: linear-gradient(145deg, #f3e9fb, #fde2cc);
+  box-shadow: inset 0 2px 8px rgba(102, 74, 158, 0.12), 0 8px 24px rgba(102, 74, 158, 0.18);
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+}
+
+.mp-disc {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  overflow: hidden;
+  background: linear-gradient(135deg, #c9b4f6 0%, #f2924c 58%, #6c4a8c 100%);
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+
+.mp-disc.spinning {
+  animation: mp-spin 18s linear infinite;
+}
+
+.mp-disc-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.mp-disc-fallback {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  color: rgba(255, 252, 246, 0.92);
+}
+
+@keyframes mp-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 720px) {
+  .mp-card {
+    border-radius: 24px;
+    flex-direction: column-reverse;
+    text-align: center;
+  }
+  .mp-disc-ring {
+    width: 120px;
+    height: 120px;
+  }
+}
