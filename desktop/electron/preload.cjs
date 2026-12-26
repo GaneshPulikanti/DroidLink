@@ -28,4 +28,9 @@ contextBridge.exposeInMainWorld('connectAPI', {
     ipcRenderer.on('connect:scrcpy', handler);
     return () => ipcRenderer.removeListener('connect:scrcpy', handler);
   },
+  onVideoFrame: (callback) => {
+    const handler = (_evt, buf) => callback(buf);
+    ipcRenderer.on('connect:video', handler);
+    return () => ipcRenderer.removeListener('connect:video', handler);
+  },
 });

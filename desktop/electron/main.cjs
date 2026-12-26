@@ -109,6 +109,9 @@ app.whenReady().then(() => {
     token: config.token,
     desktopName: config.desktopName,
     port: config.port,
+    onVideoFrame: (buf) => {
+      emitToRenderer('connect:video', buf);
+    },
     onEvent: (event) => {
       emitToRenderer('connect:event', event);
 

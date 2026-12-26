@@ -87,6 +87,7 @@ class ConnectForegroundService : Service() {
             }
             "start_screen_share" -> requestScreenShareFromMac()
             "stop_screen_share" -> ScreenMirrorService.stop(this)
+            "request_keyframe" -> ScreenMirrorService.requestKeyframe(this)
             "screen_input" -> handleScreenInput(payload)
         }
     }

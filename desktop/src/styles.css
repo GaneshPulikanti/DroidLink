@@ -797,6 +797,37 @@ button, input, textarea {
   cursor: pointer;
 }
 
+.mirror-canvas-wrap {
+  position: relative;
+  line-height: 0;
+  max-width: 100%;
+  max-height: 620px;
+}
+
+.tap-ripple {
+  position: absolute;
+  width: 28px;
+  height: 28px;
+  margin-left: -14px;
+  margin-top: -14px;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  background: rgba(79, 140, 255, 0.35);
+  pointer-events: none;
+  animation: droidlink-ripple 0.32s ease-out forwards;
+}
+
+@keyframes droidlink-ripple {
+  from {
+    transform: scale(0.35);
+    opacity: 0.95;
+  }
+  to {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+}
+
 .mirror-empty {
   display: flex;
   flex-direction: column;

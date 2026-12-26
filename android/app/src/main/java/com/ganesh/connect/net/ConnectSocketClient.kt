@@ -12,11 +12,41 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.ByteString
+import okio.ByteString.Companion.toByteString
+import java.net.InetAddress
+import java.net.Socket
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.TimeUnit
+import javax.net.SocketFactory
+
+/**
+ * Wraps the default SocketFactory with TCP_NODELAY so small touch inputs
+ * and H.264 video frames leave immediately without Nagle buffering (~40ms saved).
+ */
+private class NoDelaySocketFactory : SocketFactory() {
+    private val delegate = getDefault()
+
+    private fun configure(s: Socket): Socket = s.apply {
+        try {
+            tcpNoDelay = true
+            sendBufferSize = 512 * 1024
+        } catch (_: Exception) {
+        }
+    }
+
+    override fun createSocket(): Socket = configure(delegate.createSocket())
+    override fun createSocket(host: String, port: Int): Socket = configure(delegate.createSocket(host, port))
+    override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket =
+        configure(delegate.createSocket(host, port, localHost, localPort))
+    override fun createSocket(host: InetAddress, port: Int): Socket = configure(delegate.createSocket(host, port))
+    override fun createSocket(address: InetAddress, port: Int, localAddress: InetAddress, localPort: Int): Socket =
+        configure(delegate.createSocket(address, port, localAddress, localPort))
+}
 
 object ConnectSocketClient {
     private val client = OkHttpClient.Builder()
+        .socketFactory(NoDelaySocketFactory())
         .pingInterval(20, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
@@ -123,6 +153,11 @@ object ConnectSocketClient {
     fun send(type: String, payload: Any) {
         val json = Protocol.envelope(type, payload)
         webSocket?.send(json)
+    }
+
+    fun sendBinary(bytes: ByteArray): Boolean {
+        val ws = webSocket ?: return false
+        return ws.send(bytes.toByteString(0, bytes.size))
     }
 
     fun queuedBytes(): Long = webSocket?.queueSize() ?: 0L

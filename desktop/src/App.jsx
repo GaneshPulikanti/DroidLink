@@ -26,6 +26,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
+import H264ScreenCanvas from './H264ScreenCanvas.jsx';
 
 const DEMO_MESSAGES = [
   {
@@ -177,12 +178,10 @@ export default function App() {
   const [turnScreenOff, setTurnScreenOff] = useState(true);
   const [scrcpyRunning, setScrcpyRunning] = useState(false);
 
-  // Native MediaProjection screen mirroring (no Developer Options / no adb)
+  // Native MediaProjection hardware H.264 screen mirroring (no Developer Options / no adb)
   const [mirrorActive, setMirrorActive] = useState(false);
   const [mirrorTouchEnabled, setMirrorTouchEnabled] = useState(false);
-  const [mirrorFrame, setMirrorFrame] = useState('');
   const [mirrorMeta, setMirrorMeta] = useState({ width: 0, height: 0, fps: 0 });
-  const dragStartRef = useRef(null);
 
   const [toast, setToast] = useState('');
   const [copiedOtp, setCopiedOtp] = useState('');
@@ -291,18 +290,9 @@ export default function App() {
             setMirrorMeta((prev) => ({ ...prev, fps: 0 }));
             if (payload.reason === 'canceled' || payload.reason === 'permission_denied') {
               notify('Screen share canceled on phone');
+            } else if (payload.reason && /encoder_failed|projection_failed/i.test(payload.reason)) {
+              notify(`Mirror error: ${payload.reason}`);
             }
-          }
-          break;
-        case 'screen_frame':
-          if (payload.jpeg) {
-            setMirrorActive(true);
-            setMirrorFrame(`data:image/jpeg;base64,${payload.jpeg}`);
-            setMirrorMeta({
-              width: payload.width || 0,
-              height: payload.height || 0,
-              fps: payload.fps || 0,
-            });
           }
           break;
         case 'action_ack':
@@ -590,53 +580,9 @@ export default function App() {
     await api.sendCommand('screen_input', payload);
   };
 
-  const getNormalizedPoint = (e) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return null;
-    return {
-      x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
-      y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
-    };
-  };
-
-  const handleMirrorPointerDown = (e) => {
-    e.preventDefault();
-    if (!mirrorActive || !mirrorTouchEnabled) {
-      if (mirrorActive && !mirrorTouchEnabled) {
-        notify('Enable "Remote Touch Control" in DroidLink SETUP on your phone');
-      }
-      return;
-    }
-    const pt = getNormalizedPoint(e);
-    if (!pt) return;
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // ignore if unsupported
-    }
-    dragStartRef.current = { ...pt, t: Date.now() };
-  };
-
-  const handleMirrorPointerUp = (e) => {
-    e.preventDefault();
-    const start = dragStartRef.current;
-    dragStartRef.current = null;
-    if (!start || !mirrorActive || !mirrorTouchEnabled) return;
-    const end = getNormalizedPoint(e);
-    if (!end) return;
-    const dist = Math.hypot(end.x - start.x, end.y - start.y);
-    if (dist < 0.025) {
-      sendScreenInput({ action: 'tap', x: end.x, y: end.y });
-    } else {
-      const durationMs = Math.max(120, Math.min(900, Date.now() - start.t));
-      sendScreenInput({
-        action: 'swipe',
-        x1: start.x,
-        y1: start.y,
-        x2: end.x,
-        y2: end.y,
-        durationMs,
-      });
+  const handleRequestKeyframe = () => {
+    if (connected) {
+      api.sendCommand('request_keyframe', {});
     }
   };
 
@@ -1060,29 +1006,18 @@ export default function App() {
                   </span>
                 </div>
 
-                <div className="mirror-stage">
-                  {mirrorFrame ? (
-                    <img
-                      src={mirrorFrame}
-                      alt="Live Android screen"
-                      className={`mirror-image ${mirrorTouchEnabled ? 'mirror-interactive' : ''}`}
-                      draggable={false}
-                      onPointerDown={handleMirrorPointerDown}
-                      onPointerUp={handleMirrorPointerUp}
-                      onPointerCancel={() => {
-                        dragStartRef.current = null;
-                      }}
-                    />
-                  ) : (
-                    <div className="mirror-empty">
-                      <MonitorSmartphone size={36} style={{ opacity: 0.45 }} />
-                      <div style={{ fontWeight: 600, fontSize: 14 }}>No Developer Options Needed</div>
-                      <div style={{ fontSize: 12, color: 'var(--text-muted)', maxWidth: 240 }}>
-                        Click <strong>Start Mirror</strong> below (or tap <strong>Share Screen to Mac</strong> on your phone).
-                      </div>
-                    </div>
-                  )}
-                </div>
+                <H264ScreenCanvas
+                  api={api}
+                  active={mirrorActive}
+                  touchEnabled={mirrorTouchEnabled}
+                  onMeta={(meta) =>
+                    setMirrorMeta((prev) => (typeof meta === 'function' ? meta(prev) : meta))
+                  }
+                  onActiveChange={setMirrorActive}
+                  onInput={sendScreenInput}
+                  onRequestKeyframe={handleRequestKeyframe}
+                  onNotify={notify}
+                />
 
                 <div className="mirror-nav-bar">
                   <button
@@ -1129,18 +1064,22 @@ export default function App() {
 
               <div className="stack-sm">
                 <div className="card stack-sm">
-                  <h3 style={{ fontSize: 15 }}>How Native Mirroring Works</h3>
+                  <h3 style={{ fontSize: 15 }}>How Hardware H.264 Mirroring Works</h3>
                   <p style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.5 }}>
-                    Uses Android&apos;s built-in <strong>MediaProjection</strong> over your encrypted DroidLink connection — works over Wi-Fi and Tailscale with <strong>Developer Options permanently OFF</strong> (safe for banking &amp; UPI apps).
+                    Zero-copy <strong>MediaCodec H.264</strong> over binary WebSocket (<code>TCP_NODELAY</code>), decoded on Mac hardware via <strong>WebCodecs VideoDecoder</strong> — crisp video &amp; fast response with <strong>Developer Options OFF</strong>.
                   </p>
                   <div className="kv-row">
                     <span>Developer Options</span>
                     <span className="pill-ok">Not required</span>
                   </div>
                   <div className="kv-row">
+                    <span>Codec / Bitrate</span>
+                    <span className="mono">H.264 · 4 Mbps · 60 FPS</span>
+                  </div>
+                  <div className="kv-row">
                     <span>Resolution</span>
                     <span className="mono">
-                      {mirrorMeta.width && mirrorMeta.height ? `${mirrorMeta.width}×${mirrorMeta.height}` : 'Auto (max 720p)'}
+                      {mirrorMeta.width && mirrorMeta.height ? `${mirrorMeta.width}×${mirrorMeta.height}` : 'Auto (up to 1280p)'}
                     </span>
                   </div>
                 </div>

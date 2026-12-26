@@ -56,12 +56,13 @@ function extractOtpCode(body) {
 }
 
 class ConnectWSServer {
-  constructor({ token, desktopName, port = DEFAULT_PORT, onEvent, onStatusChange }) {
+  constructor({ token, desktopName, port = DEFAULT_PORT, onEvent, onStatusChange, onVideoFrame }) {
     this.token = token;
     this.desktopName = desktopName;
     this.port = port;
     this.onEvent = onEvent;
     this.onStatusChange = onStatusChange;
+    this.onVideoFrame = onVideoFrame;
     this.wss = null;
     this.client = null;
     this.clientInfo = null;
@@ -113,6 +114,12 @@ class ConnectWSServer {
     });
 
     this.wss.on('connection', (socket, req) => {
+      // Disable Nagle's algorithm so video frames and touch inputs leave immediately
+      try {
+        req.socket.setNoDelay(true);
+      } catch {
+        // ignore
+      }
       let authenticated = false;
       const remoteIp = req.socket.remoteAddress?.replace(/^::ffff:/, '') || 'unknown';
 
@@ -122,7 +129,15 @@ class ConnectWSServer {
         }
       }, 10000);
 
-      socket.on('message', (raw) => {
+      socket.on('message', (raw, isBinary) => {
+        // Fast binary path for hardware H.264 screen mirror frames
+        if (isBinary) {
+          if (authenticated && this.onVideoFrame) {
+            this.onVideoFrame(raw);
+          }
+          return;
+        }
+
         let msg;
         try {
           msg = JSON.parse(raw.toString('utf8'));
