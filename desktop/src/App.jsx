@@ -3360,21 +3360,22 @@ export default function App() {
                   <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, marginTop: 4 }} className="stack-sm">
                     <div style={{ fontSize: 12, fontWeight: 600 }}>First-Time Pairing (6-digit code)</div>
                     <form className="stack-sm" onSubmit={handleAdbPair}>
-                      <div className="row-sm">
+                      <input
+                        className="input"
+                        style={{ width: '100%', minWidth: 0 }}
+                        placeholder="Pairing IP:PORT"
+                        value={adbPairEndpoint}
+                        onChange={(e) => setAdbPairEndpoint(e.target.value)}
+                      />
+                      <div className="row-sm" style={{ width: '100%' }}>
                         <input
                           className="input"
-                          placeholder="Pairing IP:PORT"
-                          value={adbPairEndpoint}
-                          onChange={(e) => setAdbPairEndpoint(e.target.value)}
-                        />
-                        <input
-                          className="input"
-                          style={{ maxWidth: 110 }}
+                          style={{ flex: 1, minWidth: 0 }}
                           placeholder="6-digit code"
                           value={adbPairCode}
                           onChange={(e) => setAdbPairCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                         />
-                        <button className="btn" type="submit">Pair</button>
+                        <button className="btn btn-primary" style={{ flexShrink: 0 }} type="submit">Pair</button>
                       </div>
                     </form>
                     {adbPairStatus && (
