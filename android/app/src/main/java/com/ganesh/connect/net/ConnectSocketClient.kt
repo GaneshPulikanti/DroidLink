@@ -253,8 +253,14 @@ object ConnectSocketClient {
     }
 
     fun connect(config: PairingConfig) {
+        val cur = activeConfig
+        val sameEndpoint = cur != null &&
+            cur.host == config.host &&
+            cur.port == config.port &&
+            cur.token == config.token &&
+            cur.relayUrl == config.relayUrl
         // Avoid tearing down an already healthy OR in-flight connection to the exact same Mac
-        if ((isConnected || isConnecting) && activeConfig == config && webSocket != null) {
+        if ((isConnected || isConnecting) && sameEndpoint && webSocket != null) {
             if (isConnected) updateStatus(true, statusText)
             return
         }
@@ -336,11 +342,12 @@ object ConnectSocketClient {
                             isConnecting = false
                             cancelReconnect()
                             val dName = payload.get("desktopName")?.asString?.trim().orEmpty()
+                            val finalName = dName.ifBlank { config.name }
+                            val via = if (isRelay) " (E2EE Relay)" else ""
+                            // ALWAYS mark connected first (previously notifyDesktopNameChanged gated on isConnected!)
+                            updateStatus(true, "Connected to $finalName$via")
                             if (dName.isNotBlank()) {
                                 notifyDesktopNameChanged(dName)
-                            } else {
-                                val via = if (isRelay) " (E2EE Relay)" else ""
-                                updateStatus(true, "Connected to ${config.name}$via")
                             }
                         }
                         "auth_error" -> {
