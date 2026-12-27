@@ -205,6 +205,14 @@ class ConnectForegroundService : Service() {
                     ConnectSocketClient.send("photos_list", res)
                 }.start()
             }
+            "videos_list_req" -> {
+                val limit = if (payload.has("limit")) payload.get("limit").asInt.coerceIn(1, 48) else 24
+                val offset = if (payload.has("offset")) payload.get("offset").asInt.coerceAtLeast(0) else 0
+                Thread {
+                    val res = MediaAndFileHelper.listRecentVideos(this, limit = limit, offset = offset)
+                    ConnectSocketClient.send("videos_list", res)
+                }.start()
+            }
             "photo_full_req" -> {
                 val id = payload.get("id")?.asString ?: return
                 Thread {

@@ -286,7 +286,13 @@ export default function App() {
     activeVideoRef.current = activeVideo;
   }, [activeVideo]);
   const [selectedPhotoIds, setSelectedPhotoIds] = useState([]);
-  const [mediaSubTab, setMediaSubTab] = useState('photos'); // 'photos' | 'files'
+  const [videos, setVideos] = useState([]);
+  const [videosTotal, setVideosTotal] = useState(0);
+  const [videosHasMore, setVideosHasMore] = useState(false);
+  const [videosPermOk, setVideosPermOk] = useState(true);
+  const [videosLoading, setVideosLoading] = useState(false);
+  const [selectedVideoIds, setSelectedVideoIds] = useState([]);
+  const [mediaSubTab, setMediaSubTab] = useState('photos'); // 'photos' | 'videos' | 'files'
   const [filesCategory, setFilesCategory] = useState('storage'); // 'storage' | 'downloads' | 'videos' | 'audio'
   const [filesPath, setFilesPath] = useState('');
   const [filesParentPath, setFilesParentPath] = useState('');
@@ -301,6 +307,7 @@ export default function App() {
   const dragCounterRef = useRef(0);
   const photosScrollRef = useRef(null);
   const photosSentinelRef = useRef(null);
+  const videosSentinelRef = useRef(null);
 
   // Optional Pro Screen-Off Mode (scrcpy -S via Wireless Debugging / USB)
   const [tools, setTools] = useState({ adb: false, scrcpy: false });
@@ -577,6 +584,22 @@ export default function App() {
               setPhotos((prev) => {
                 const seen = new Set(prev.map((p) => p.id));
                 return [...prev, ...payload.items.filter((p) => !seen.has(p.id))];
+              });
+            }
+          }
+          break;
+        case 'videos_list':
+          setVideosLoading(false);
+          setVideosPermOk(payload.permissionGranted !== false);
+          setVideosTotal(payload.total || 0);
+          setVideosHasMore(Boolean(payload.hasMore));
+          if (Array.isArray(payload.items)) {
+            if ((payload.offset || 0) === 0) {
+              setVideos(payload.items);
+            } else {
+              setVideos((prev) => {
+                const seen = new Set(prev.map((v) => v.id));
+                return [...prev, ...payload.items.filter((v) => !seen.has(v.id))];
               });
             }
           }
@@ -958,6 +981,45 @@ export default function App() {
     }
   };
 
+  const handleLoadVideos = async (offset = 0) => {
+    if (!connected) {
+      notify('Connect your phone first');
+      return;
+    }
+    setVideosLoading(true);
+    const res = await api?.sendCommand('videos_list_req', { limit: 24, offset });
+    if (res && !res.ok) {
+      setVideosLoading(false);
+      notify(res.error);
+    }
+  };
+
+  const toggleVideoSelected = (id, e) => {
+    e?.stopPropagation();
+    setSelectedVideoIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const handleDownloadSelectedVideos = async () => {
+    if (!connected || selectedVideoIds.length === 0) return;
+    const ids = [...selectedVideoIds];
+    setSelectedVideoIds([]);
+    notify(`Streaming ${ids.length} video(s) to Downloads/DroidLink...`);
+    for (const id of ids) {
+      await api?.sendCommand('file_pull_req', { source: 'videos', path: '', id, port: 8767 });
+    }
+  };
+
+  const formatVideoDuration = (ms) => {
+    const totalSec = Math.max(0, Math.round((Number(ms) || 0) / 1000));
+    const h = Math.floor(totalSec / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    const s = totalSec % 60;
+    const pad = (n) => String(n).padStart(2, '0');
+    return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+  };
+
   const handleOpenPhoto = async (photo) => {
     setActivePhoto({ ...photo, loading: true, data: null });
     await api?.sendCommand('photo_full_req', { id: photo.id });
@@ -985,8 +1047,8 @@ export default function App() {
   };
 
   const videoEntries = useMemo(
-    () => filesEntries.filter((en) => isVideoEntry(en)),
-    [filesEntries]
+    () => (mediaSubTab === 'videos' ? videos : filesEntries.filter((en) => isVideoEntry(en))),
+    [mediaSubTab, videos, filesEntries]
   );
 
   const handleCloseVideo = async () => {
@@ -1234,10 +1296,34 @@ export default function App() {
     if (tab === 'photos' && connected && mediaSubTab === 'photos' && photos.length === 0 && !photosLoading) {
       handleLoadPhotos(0);
     }
+    if (tab === 'photos' && connected && mediaSubTab === 'videos' && videos.length === 0 && !videosLoading) {
+      handleLoadVideos(0);
+    }
     if (tab === 'photos' && connected && mediaSubTab === 'files' && filesEntries.length === 0 && !filesLoading) {
       handleLoadFiles(filesCategory, filesPath);
     }
   }, [tab, connected, mediaSubTab]);
+
+  // Auto-load next batch of videos smoothly as the user scrolls near the bottom
+  useEffect(() => {
+    if (tab !== 'photos' || mediaSubTab !== 'videos' || !connected || !videosHasMore || videosLoading) {
+      return undefined;
+    }
+    const sentinel = videosSentinelRef.current;
+    const root = photosScrollRef.current;
+    if (!sentinel) return undefined;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          handleLoadVideos(videos.length);
+        }
+      },
+      { root, rootMargin: '260px' }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [tab, mediaSubTab, connected, videosHasMore, videosLoading, videos.length]);
 
   // Auto-load next batch of photos smoothly as the user scrolls near the bottom
   useEffect(() => {
@@ -2038,8 +2124,17 @@ export default function App() {
                 <div className="row-sm" style={{ flexWrap: 'wrap' }}>
                   <button
                     className="btn btn-sm"
-                    onClick={() => (mediaSubTab === 'photos' ? handleLoadPhotos(0) : handleLoadFiles(filesCategory, filesPath))}
-                    disabled={!connected || (mediaSubTab === 'photos' ? photosLoading : filesLoading)}
+                    onClick={() =>
+                      mediaSubTab === 'photos'
+                        ? handleLoadPhotos(0)
+                        : mediaSubTab === 'videos'
+                          ? handleLoadVideos(0)
+                          : handleLoadFiles(filesCategory, filesPath)
+                    }
+                    disabled={
+                      !connected ||
+                      (mediaSubTab === 'photos' ? photosLoading : mediaSubTab === 'videos' ? videosLoading : filesLoading)
+                    }
                   >
                     <RefreshCw size={13} /> Refresh
                   </button>
@@ -2076,12 +2171,41 @@ export default function App() {
                     <ImageIcon size={13} /> Photos {photosTotal > 0 ? `(${photosTotal})` : ''}
                   </button>
                   <button
+                    className={`btn btn-sm ${mediaSubTab === 'videos' ? 'btn-primary' : ''}`}
+                    onClick={() => setMediaSubTab('videos')}
+                  >
+                    <Film size={13} /> Videos {videosTotal > 0 ? `(${videosTotal})` : ''}
+                  </button>
+                  <button
                     className={`btn btn-sm ${mediaSubTab === 'files' ? 'btn-primary' : ''}`}
                     onClick={() => setMediaSubTab('files')}
                   >
                     <Folder size={13} /> Phone Files
                   </button>
                 </div>
+
+                {mediaSubTab === 'videos' && videos.length > 0 && (
+                  <div className="row-sm">
+                    <button
+                      className="btn btn-sm"
+                      onClick={() =>
+                        setSelectedVideoIds(
+                          selectedVideoIds.length === videos.length ? [] : videos.map((v) => v.id)
+                        )
+                      }
+                    >
+                      {selectedVideoIds.length === videos.length ? 'Clear Selection' : `Select All (${videos.length})`}
+                    </button>
+                    {selectedVideoIds.length > 0 && (
+                      <button
+                        className="btn btn-primary btn-sm"
+                        onClick={handleDownloadSelectedVideos}
+                      >
+                        <Download size={13} /> Download Selected ({selectedVideoIds.length})
+                      </button>
+                    )}
+                  </div>
+                )}
 
                 {mediaSubTab === 'photos' && photos.length > 0 && (
                   <div className="row-sm">
@@ -2265,6 +2389,97 @@ export default function App() {
                         {photosLoading
                           ? 'Loading more photos...'
                           : `Scroll for more (${photosTotal - photos.length} remaining)`}
+                      </span>
+                    </div>
+                  )}
+                </>
+              )
+            ) : mediaSubTab === 'videos' ? (
+              !videosPermOk ? (
+                <div className="empty-state" style={{ height: 'auto', padding: 48 }}>
+                  <Film size={32} />
+                  <h3>Videos Permission Needed</h3>
+                  <p style={{ fontSize: 13, maxWidth: 360 }}>
+                    Open <strong>DroidLink</strong> on your phone and tap <strong>SMS, Call &amp; Camera</strong> inside <strong>SETUP</strong> to allow reading videos.
+                  </p>
+                  <button className="btn btn-primary btn-sm" onClick={() => handleLoadVideos(0)}>
+                    Retry
+                  </button>
+                </div>
+              ) : videos.length === 0 ? (
+                <div className="empty-state" style={{ height: 'auto', padding: 48 }}>
+                  <Film size={32} />
+                  <h3>{videosLoading ? 'Loading videos from phone...' : 'No videos loaded yet'}</h3>
+                  <p style={{ fontSize: 13 }}>
+                    {connected
+                      ? 'Click Refresh to pull videos with thumbnails from your phone (also make sure the latest APK is installed).'
+                      : 'Connect your phone over Wi-Fi or Tailscale first.'}
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="photo-grid">
+                    {videos.map((v) => {
+                      const isSel = selectedVideoIds.includes(v.id);
+                      return (
+                        <div
+                          key={v.id}
+                          className={`photo-tile ${isSel ? 'selected' : ''}`}
+                          onClick={(e) => (selectedVideoIds.length > 0 ? toggleVideoSelected(v.id, e) : handleOpenVideo(v))}
+                          title={v.name}
+                          role="button"
+                          tabIndex={0}
+                        >
+                          <button
+                            type="button"
+                            className={`photo-check ${isSel ? 'checked' : ''}`}
+                            onClick={(e) => toggleVideoSelected(v.id, e)}
+                            title={isSel ? 'Unselect' : 'Select for batch download'}
+                          >
+                            {isSel && <Check size={12} strokeWidth={3} />}
+                          </button>
+                          {v.thumb ? (
+                            <img
+                              src={`data:image/jpeg;base64,${v.thumb}`}
+                              alt={v.name}
+                              className="photo-thumb"
+                              loading="lazy"
+                            />
+                          ) : (
+                            <div className="photo-thumb-fallback">
+                              <Film size={24} />
+                            </div>
+                          )}
+                          <span className="video-play-badge">
+                            <Play size={16} fill="#fff" />
+                          </span>
+                          {v.durationMs > 0 && (
+                            <span className="video-duration-pill">{formatVideoDuration(v.durationMs)}</span>
+                          )}
+                          <span className="photo-caption">{v.name}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {videosHasMore && (
+                    <div
+                      ref={videosSentinelRef}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'center',
+                        alignItems: 'center',
+                        gap: 8,
+                        marginTop: 18,
+                        padding: '10px 0',
+                        fontSize: 12.5,
+                        color: 'var(--text-muted)',
+                      }}
+                    >
+                      <RefreshCw size={13} />
+                      <span>
+                        {videosLoading
+                          ? 'Loading more videos...'
+                          : `Scroll for more (${videosTotal - videos.length} remaining)`}
                       </span>
                     </div>
                   )}

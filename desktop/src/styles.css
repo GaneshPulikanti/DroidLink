@@ -1446,6 +1446,45 @@ button, input, textarea {
   opacity: 1;
 }
 
+.video-play-badge {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 38px;
+  height: 38px;
+  border-radius: 999px;
+  background: rgba(34, 26, 44, 0.62);
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  padding-left: 2px;
+  backdrop-filter: blur(4px);
+  pointer-events: none;
+  transition: transform 0.14s ease, background 0.14s ease;
+}
+
+.photo-tile:hover .video-play-badge {
+  background: rgba(236, 124, 56, 0.92);
+  transform: translate(-50%, -50%) scale(1.08);
+}
+
+.video-duration-pill {
+  position: absolute;
+  right: 7px;
+  bottom: 7px;
+  z-index: 3;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  background: rgba(23, 18, 30, 0.78);
+  backdrop-filter: blur(4px);
+}
+
 .photo-lightbox {
   width: min(860px, 92vw);
   max-height: 90vh;

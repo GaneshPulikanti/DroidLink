@@ -337,6 +337,118 @@ object MediaAndFileHelper {
         )
     }
 
+    fun listRecentVideos(context: Context, limit: Int = 24, offset: Int = 0): Map<String, Any> {
+        if (!hasMediaPermission(context, "videos")) {
+            return mapOf(
+                "permissionGranted" to false,
+                "items" to emptyList<Map<String, Any>>(),
+                "total" to 0,
+                "offset" to offset,
+                "hasMore" to false
+            )
+        }
+
+        val items = mutableListOf<Map<String, Any>>()
+        var total = 0
+        val projection = arrayOf(
+            MediaStore.Video.Media._ID,
+            MediaStore.Video.Media.DISPLAY_NAME,
+            MediaStore.Video.Media.MIME_TYPE,
+            MediaStore.Video.Media.SIZE,
+            MediaStore.Video.Media.DATE_ADDED,
+            MediaStore.Video.Media.DURATION,
+            MediaStore.Video.Media.WIDTH,
+            MediaStore.Video.Media.HEIGHT
+        )
+
+        try {
+            context.contentResolver.query(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                projection,
+                null,
+                null,
+                "${MediaStore.Video.Media.DATE_ADDED} DESC"
+            )?.use { cursor ->
+                total = cursor.count
+                if (offset < total) {
+                    cursor.moveToPosition(offset - 1)
+                    while (cursor.moveToNext() && items.size < limit) {
+                        val id = cursor.getLong(0)
+                        val name = cursor.getString(1) ?: "video_$id.mp4"
+                        val mime = cursor.getString(2) ?: "video/mp4"
+                        val size = cursor.getLong(3)
+                        val dateAdded = cursor.getLong(4) * 1000L
+                        val durationMs = cursor.getLong(5)
+                        val width = cursor.getInt(6)
+                        val height = cursor.getInt(7)
+
+                        val uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id)
+                        val thumb = createVideoThumbnailBase64(context, id, uri)
+                        items.add(
+                            mapOf(
+                                "id" to id.toString(),
+                                "name" to name,
+                                "mimeType" to mime,
+                                "size" to size,
+                                "dateAdded" to dateAdded,
+                                "durationMs" to durationMs,
+                                "width" to width,
+                                "height" to height,
+                                "thumb" to thumb,
+                                "source" to "videos"
+                            )
+                        )
+                    }
+                }
+            }
+        } catch (_: SecurityException) {
+            return mapOf(
+                "permissionGranted" to false,
+                "items" to emptyList<Map<String, Any>>(),
+                "total" to 0,
+                "offset" to offset,
+                "hasMore" to false
+            )
+        } catch (_: Exception) {
+        }
+
+        return mapOf(
+            "permissionGranted" to true,
+            "items" to items,
+            "total" to total,
+            "offset" to offset,
+            "hasMore" to (offset + items.size < total)
+        )
+    }
+
+    private fun createVideoThumbnailBase64(context: Context, id: Long, uri: Uri): String {
+        val bmp = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                context.contentResolver.loadThumbnail(uri, Size(THUMB_SIZE_PX, THUMB_SIZE_PX), null)
+            } else {
+                @Suppress("DEPRECATION")
+                MediaStore.Video.Thumbnails.getThumbnail(
+                    context.contentResolver,
+                    id,
+                    MediaStore.Video.Thumbnails.MINI_KIND,
+                    null
+                )
+            }
+        } catch (_: Exception) {
+            null
+        } ?: return ""
+
+        return try {
+            val out = ByteArrayOutputStream(8 * 1024)
+            bmp.compress(Bitmap.CompressFormat.JPEG, THUMB_QUALITY, out)
+            Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+        } catch (_: Exception) {
+            ""
+        } finally {
+            bmp.recycle()
+        }
+    }
+
     private fun createThumbnailBase64(context: Context, uri: Uri): String {
         val bmp = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
