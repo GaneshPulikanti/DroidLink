@@ -201,14 +201,23 @@ class RemoteControlAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun notifyTouchStatus(enabled: Boolean) {
+    fun disableForBanking() {
+        mainHandler.post {
+            Log.i(TAG, "Disabling RemoteControlAccessibilityService for banking/UPI apps")
+            notifyTouchStatus(false, "paused_for_banking")
+            instance = null
+            disableSelf()
+        }
+    }
+
+    private fun notifyTouchStatus(enabled: Boolean, reason: String = "touch_status") {
         if (ConnectSocketClient.isConnected) {
             ConnectSocketClient.send(
                 "screen_status",
                 mapOf(
                     "active" to ScreenMirrorService.isRunning,
                     "touchEnabled" to enabled,
-                    "reason" to "touch_status"
+                    "reason" to reason
                 )
             )
         }
@@ -221,6 +230,12 @@ class RemoteControlAccessibilityService : AccessibilityService() {
         @Volatile
         var instance: RemoteControlAccessibilityService? = null
             private set
+
+        fun pauseForBanking(): Boolean {
+            val svc = instance ?: return false
+            svc.disableForBanking()
+            return true
+        }
 
         fun isEnabled(context: Context): Boolean {
             if (instance != null) return true

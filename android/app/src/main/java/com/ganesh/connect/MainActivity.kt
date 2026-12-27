@@ -654,10 +654,15 @@ private fun ConnectFoxApp(
                         )
                         Spacer(modifier = Modifier.height(12.dp))
                         ChecklistRow(
-                            label = "Remote Touch Control",
+                            label = if (touchControlOk) "Remote Touch Control (Tap to pause for Banking)" else "Remote Touch Control (OFF · Banking-Safe)",
                             checked = touchControlOk,
                             onClick = {
-                                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                if (touchControlOk && RemoteControlAccessibilityService.pauseForBanking()) {
+                                    touchControlOk = false
+                                    feedback = "Touch Control turned OFF — safe for banking & UPI apps!"
+                                } else {
+                                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                }
                             }
                         )
                         Spacer(modifier = Modifier.height(12.dp))

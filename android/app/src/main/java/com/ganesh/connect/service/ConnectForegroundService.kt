@@ -123,6 +123,25 @@ class ConnectForegroundService : Service() {
             "screen_audio" -> {
                 ScreenMirrorService.audioEnabled = payload.get("enabled")?.asBoolean ?: true
             }
+            "disable_touch_control" -> {
+                val ok = RemoteControlAccessibilityService.pauseForBanking()
+                ConnectSocketClient.send(
+                    "screen_status",
+                    mapOf(
+                        "active" to ScreenMirrorService.isRunning,
+                        "touchEnabled" to false,
+                        "reason" to "paused_for_banking"
+                    )
+                )
+                ConnectSocketClient.send(
+                    "action_ack",
+                    mapOf(
+                        "action" to "disable_touch_control",
+                        "success" to true,
+                        "message" to if (ok) "Touch Control turned OFF — safe for banking apps!" else "Touch Control is already OFF"
+                    )
+                )
+            }
             "screen_input" -> handleScreenInput(payload)
             "ring_phone" -> FindMyPhoneHelper.startRinging(this)
             "stop_ring" -> FindMyPhoneHelper.stopRinging(this)

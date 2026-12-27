@@ -510,6 +510,9 @@ export default function App() {
             notify(payload.success ? payload.message || 'Photo saved to Downloads/DroidLink!' : `Photo failed: ${payload.error || 'error'}`);
           } else if (payload.action === 'file_pull') {
             notify(payload.success ? payload.message || 'File saved to Downloads/DroidLink!' : `File failed: ${payload.error || 'error'}`);
+          } else if (payload.action === 'disable_touch_control') {
+            setMirrorTouchEnabled(false);
+            notify(payload.message || 'Touch Control turned OFF — safe for banking apps!');
           } else if (!payload.success) {
             notify(`Action failed: ${payload.error || payload.action}`);
           }
@@ -2517,9 +2520,20 @@ export default function App() {
                       </span>
                     </div>
                     <span className={mirrorTouchEnabled ? 'pill-ok' : 'pill-warn'}>
-                      {mirrorTouchEnabled ? 'Touch Control: ON' : 'View-Only'}
+                      {mirrorTouchEnabled ? 'Touch Control: ON' : 'Banking-Safe (View-Only)'}
                     </span>
                   </div>
+
+                  {mirrorTouchEnabled && connected && (
+                    <button
+                      className="btn btn-sm"
+                      style={{ width: '100%' }}
+                      onClick={() => api?.sendCommand('disable_touch_control', {})}
+                      title="Instantly turns OFF Accessibility on your phone so banking & UPI apps open normally"
+                    >
+                      Pause Touch Control (For Banking / UPI Apps)
+                    </button>
+                  )}
 
                   <H264ScreenCanvas
                     api={api}
