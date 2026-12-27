@@ -7,7 +7,7 @@ const { spawn, execFile } = require('node:child_process');
 const { ConnectWSServer, DEFAULT_PORT } = require('./wsServer.cjs');
 const { DroidLinkFileServer, FILE_PORT } = require('./fileServer.cjs');
 const { RelayClient } = require('./relayClient.cjs');
-const { resolveSafeHomePath, listMacFolder, guessMime, getMacBatteryInfo } = require('./macFiles.cjs');
+const { resolveSafeHomePath, listMacFolder, guessMime, createMacImagePreview, getMacBatteryInfo } = require('./macFiles.cjs');
 
 let mainWindow = null;
 let wsServer = null;
@@ -203,6 +203,18 @@ app.whenReady().then(() => {
       if (event.type === 'mac_clipboard_req') {
         const targetId = event.deviceId;
         wsServer.send('mac_clipboard', { text: clipboard.readText() || '' }, targetId);
+        return;
+      }
+
+      if (event.type === 'mac_image_preview_req') {
+        const targetId = event.deviceId;
+        if (!config.allowRemoteFiles) {
+          wsServer.send('mac_image_preview', { ok: false, error: 'Remote Mac file access is turned OFF on your Mac.' }, targetId);
+          return;
+        }
+        createMacImagePreview(event.payload?.path || '').then((res) => {
+          wsServer.send('mac_image_preview', res, targetId);
+        });
         return;
       }
 

@@ -166,9 +166,84 @@ function getMacBatteryInfo() {
   });
 }
 
+function isImageFile(name) {
+  return /\.(jpe?g|png|webp|gif|heic|bmp|tiff?)$/i.test(String(name || ''));
+}
+
+function createMacImagePreview(relativePath) {
+  return new Promise((resolve) => {
+    const fullPath = resolveSafeHomePath(relativePath);
+    if (!fullPath || !fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
+      resolve({ ok: false, error: 'Image not found' });
+      return;
+    }
+    const name = path.basename(fullPath);
+    const stat = fs.statSync(fullPath);
+
+    if (process.platform === 'darwin') {
+      const tmpOut = path.join(os.tmpdir(), `droidlink_mac_prev_${Date.now()}_${Math.random().toString(36).slice(2)}.jpg`);
+      execFile('sips', ['-Z', '1280', '-s', 'format', 'jpeg', '-s', 'formatOptions', '78', fullPath, '--out', tmpOut], { timeout: 8000 }, (err) => {
+        if (!err && fs.existsSync(tmpOut)) {
+          try {
+            const bytes = fs.readFileSync(tmpOut);
+            fs.unlinkSync(tmpOut);
+            resolve({
+              ok: true,
+              name,
+              path: relativePath,
+              size: stat.size,
+              mimeType: 'image/jpeg',
+              data: bytes.toString('base64'),
+            });
+            return;
+          } catch {
+            try { fs.unlinkSync(tmpOut); } catch {}
+          }
+        }
+        // Fallback if sips failed on an already-small file
+        if (stat.size <= 3 * 1024 * 1024) {
+          try {
+            resolve({
+              ok: true,
+              name,
+              path: relativePath,
+              size: stat.size,
+              mimeType: guessMime(name),
+              data: fs.readFileSync(fullPath).toString('base64'),
+            });
+            return;
+          } catch {}
+        }
+        resolve({ ok: false, error: 'Preview unavailable for this image format' });
+      });
+      return;
+    }
+
+    if (stat.size <= 3 * 1024 * 1024) {
+      try {
+        resolve({
+          ok: true,
+          name,
+          path: relativePath,
+          size: stat.size,
+          mimeType: guessMime(name),
+          data: fs.readFileSync(fullPath).toString('base64'),
+        });
+        return;
+      } catch (err) {
+        resolve({ ok: false, error: err.message });
+        return;
+      }
+    }
+    resolve({ ok: false, error: 'Image too large for preview — tap Save to download' });
+  });
+}
+
 module.exports = {
   resolveSafeHomePath,
   listMacFolder,
   guessMime,
+  isImageFile,
+  createMacImagePreview,
   getMacBatteryInfo,
 };

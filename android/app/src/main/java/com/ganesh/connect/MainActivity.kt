@@ -4,7 +4,14 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.Base64
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.window.Dialog
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
@@ -218,6 +225,10 @@ private fun ConnectFoxApp(
     var macBatteryText by remember { mutableStateOf("") }
     var macDownloadText by remember { mutableStateOf("") }
     var macSearchQuery by remember { mutableStateOf("") }
+    var macPreviewItem by remember { mutableStateOf<MacEntry?>(null) }
+    var macPreviewBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var macPreviewLoading by remember { mutableStateOf(false) }
+    var macPreviewError by remember { mutableStateOf("") }
 
     var corePermsOk by remember { mutableStateOf(areCorePermissionsGranted(context)) }
     var notifAccessOk by remember { mutableStateOf(isNotifListenerEnabled(context)) }
@@ -346,6 +357,23 @@ private fun ConnectFoxApp(
                 }
                 "mac_file_error" -> {
                     macDownloadText = p.get("error")?.asString ?: "Could not download file"
+                }
+                "mac_image_preview" -> {
+                    macPreviewLoading = false
+                    val ok = p.get("ok")?.asBoolean ?: false
+                    if (!ok) {
+                        macPreviewError = p.get("error")?.asString ?: "Preview unavailable"
+                    } else {
+                        val b64 = p.get("data")?.asString.orEmpty()
+                        try {
+                            val bytes = Base64.decode(b64, Base64.DEFAULT)
+                            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                            macPreviewBitmap = bmp
+                            macPreviewError = if (bmp == null) "Could not decode image" else ""
+                        } catch (_: Exception) {
+                            macPreviewError = "Could not decode image"
+                        }
+                    }
                 }
                 "mac_file_progress" -> {
                     val name = p.get("name")?.asString.orEmpty()
@@ -562,6 +590,58 @@ private fun ConnectFoxApp(
             .background(gradient)
             .statusBarsPadding()
     ) {
+        if (macPreviewItem != null) {
+            val preview = macPreviewItem!!
+            Dialog(onDismissRequest = { macPreviewItem = null; macPreviewBitmap = null }) {
+                PastelCard {
+                    Text(preview.name, color = FoxInk, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text(formatMacBytes(preview.size), color = SubtleText, fontSize = 11.5.sp, modifier = Modifier.padding(bottom = 10.dp))
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(290.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xFF17121E))
+                    ) {
+                        val bmp = macPreviewBitmap
+                        when {
+                            bmp != null -> Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = preview.name,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            macPreviewLoading -> Text("Loading preview...", color = Color.White, fontSize = 13.sp)
+                            else -> Text(macPreviewError.ifBlank { "Preview unavailable" }, color = Color(0xFFFECACA), fontSize = 12.5.sp)
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = {
+                                macDownloadText = "Requesting ${preview.name}..."
+                                ConnectSocketClient.send("mac_file_get_req", mapOf("path" to preview.path))
+                                macPreviewItem = null
+                                macPreviewBitmap = null
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = FoxOrange, contentColor = Color.White),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Save to Phone", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
+                        OutlinedButton(
+                            onClick = { macPreviewItem = null; macPreviewBitmap = null },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Close", color = FoxInk, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
+                    }
+                }
+            }
+        }
         Column(modifier = Modifier.fillMaxSize()) {
             // Scrollable main content
             Column(
@@ -1097,9 +1177,14 @@ private fun ConnectFoxApp(
                                                 macFilesError = ""
                                                 macSearchQuery = ""
                                                 ConnectSocketClient.send("mac_files_list_req", mapOf("path" to item.path))
+                                            } else if (isMacImageFile(item.name)) {
+                                                macPreviewItem = item
+                                                macPreviewBitmap = null
+                                                macPreviewError = ""
+                                                macPreviewLoading = true
+                                                ConnectSocketClient.send("mac_image_preview_req", mapOf("path" to item.path))
                                             } else {
-                                                macDownloadText = "Requesting ${item.name}..."
-                                                ConnectSocketClient.send("mac_file_get_req", mapOf("path" to item.path))
+                                                macDownloadText = "Tap \"Save\" to download ${item.name}"
                                             }
                                         }
                                         .padding(vertical = 8.dp, horizontal = 4.dp)
@@ -1113,18 +1198,37 @@ private fun ConnectFoxApp(
                                         Column {
                                             Text(item.name, color = FoxInk, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                                             Text(
-                                                text = if (item.isDir) "Folder" else formatMacBytes(item.size),
+                                                text = if (item.isDir) "Folder" else if (isMacImageFile(item.name)) "${formatMacBytes(item.size)} · Tap to preview" else formatMacBytes(item.size),
                                                 color = SubtleText,
                                                 fontSize = 11.sp
                                             )
                                         }
                                     }
-                                    Text(
-                                        text = if (item.isDir) "Open" else "Save",
-                                        color = FoxOrange,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (item.isDir) Color(0xFFF3ECFA) else Color(0xFFFFEDE0))
+                                            .clickable {
+                                                if (item.isDir) {
+                                                    macFilesLoading = true
+                                                    macFilesError = ""
+                                                    macSearchQuery = ""
+                                                    ConnectSocketClient.send("mac_files_list_req", mapOf("path" to item.path))
+                                                } else {
+                                                    macDownloadText = "Requesting ${item.name}..."
+                                                    ConnectSocketClient.send("mac_file_get_req", mapOf("path" to item.path))
+                                                }
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = if (item.isDir) "Open" else "Save",
+                                            color = if (item.isDir) NavActiveBg else FoxOrange,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1495,6 +1599,11 @@ private fun formatMacBytes(bytes: Long): String = when {
     bytes >= 1024L * 1024L -> String.format("%.1f MB", bytes / (1024.0 * 1024.0))
     bytes >= 1024L -> "${bytes / 1024L} KB"
     else -> "$bytes B"
+}
+
+private fun isMacImageFile(name: String): Boolean {
+    val ext = name.substringAfterLast('.', "").lowercase()
+    return ext in setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "bmp", "tif", "tiff")
 }
 
 private fun macFileEmoji(name: String, isDir: Boolean): String {
