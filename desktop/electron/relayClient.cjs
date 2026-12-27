@@ -76,7 +76,9 @@ class RelayClient {
   }
 
   _connect() {
-    const rawUrl = String(this.getRelayUrl() || '').trim();
+    let rawUrl = String(this.getRelayUrl() || '').trim().replace(/\/+$/, '');
+    if (/^https:\/\//i.test(rawUrl)) rawUrl = rawUrl.replace(/^https:\/\//i, 'wss://');
+    else if (/^http:\/\//i.test(rawUrl)) rawUrl = rawUrl.replace(/^http:\/\//i, 'ws://');
     const token = String(this.getToken() || '').trim();
     if (!rawUrl || !token || this.stopped) {
       this._setStatus(false, rawUrl ? 'Missing token' : 'Off');

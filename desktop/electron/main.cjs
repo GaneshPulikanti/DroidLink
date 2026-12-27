@@ -296,9 +296,12 @@ app.whenReady().then(() => {
   });
 
   ipcMain.handle('connect:set-relay-url', (_evt, rawUrl) => {
-    const clean = String(rawUrl || '').trim();
-    if (clean && !/^wss?:\/\//i.test(clean)) {
-      return { ok: false, error: 'Relay URL must start with wss:// or ws://' };
+    let clean = String(rawUrl || '').trim().replace(/\/+$/, '');
+    if (/^https:\/\//i.test(clean)) clean = clean.replace(/^https:\/\//i, 'wss://');
+    else if (/^http:\/\//i.test(clean)) clean = clean.replace(/^http:\/\//i, 'ws://');
+    else if (clean && !/^wss?:\/\//i.test(clean)) clean = `wss://${clean}`;
+    if (clean && !/^wss?:\/\/[^\s/]+/i.test(clean)) {
+      return { ok: false, error: 'Enter a valid relay URL (e.g. wss://droidlink-cznf.onrender.com)' };
     }
     config.relayUrl = clean;
     saveConfig(config);

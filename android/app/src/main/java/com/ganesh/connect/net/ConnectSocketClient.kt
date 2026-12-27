@@ -201,16 +201,25 @@ object ConnectSocketClient {
 
     fun isActiveOrConnecting(): Boolean = isConnected || isConnecting
 
+    private fun normalizeRelayUrl(raw: String): String {
+        val trimmed = raw.trim().trimEnd('/')
+        if (trimmed.isBlank()) return ""
+        return when {
+            trimmed.startsWith("https://", ignoreCase = true) -> "wss://" + trimmed.substring(8)
+            trimmed.startsWith("http://", ignoreCase = true) -> "ws://" + trimmed.substring(7)
+            trimmed.startsWith("wss://", ignoreCase = true) || trimmed.startsWith("ws://", ignoreCase = true) -> trimmed
+            else -> "wss://$trimmed"
+        }
+    }
+
     private fun buildCandidates(cfg: PairingConfig): List<String> = buildList {
         add(cfg.host.trim())
         cfg.altHosts.forEach { alt ->
             val trimmed = alt.trim()
             if (trimmed.isNotBlank() && !contains(trimmed)) add(trimmed)
         }
-        val relay = cfg.relayUrl.trim()
-        if (relay.startsWith("ws://", ignoreCase = true) || relay.startsWith("wss://", ignoreCase = true)) {
-            if (!contains(relay)) add(relay)
-        }
+        val relay = normalizeRelayUrl(cfg.relayUrl.orEmpty())
+        if (relay.isNotBlank() && !contains(relay)) add(relay)
     }
 
     fun connect(config: PairingConfig) {
