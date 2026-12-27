@@ -1,0 +1,13 @@
+{
+  "name": "droidlink-relay",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Zero-knowledge End-to-End Encrypted WebSocket relay for DroidLink (no extra app needed across networks)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.3"
+  }
+}

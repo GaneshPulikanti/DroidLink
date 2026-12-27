@@ -17,8 +17,11 @@ import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import java.net.InetAddress
 import java.net.Socket
+import java.net.URLEncoder
+import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.TimeUnit
+import javax.crypto.spec.SecretKeySpec
 import javax.net.SocketFactory
 
 /**
@@ -65,6 +68,18 @@ object ConnectSocketClient {
     private var isConnecting = false
     private var hostCandidates: List<String> = emptyList()
     private var hostIndex = 0
+    @Volatile
+    private var usingRelay = false
+    @Volatile
+    private var relayKey: SecretKeySpec? = null
+
+    val deviceId: String by lazy {
+        val seed = "${Build.MANUFACTURER}:${Build.MODEL}:${Build.DEVICE}:${Build.FINGERPRINT}"
+        MessageDigest.getInstance("SHA-256")
+            .digest(seed.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+            .take(12)
+    }
 
     @Volatile
     var isConnected: Boolean = false
@@ -107,6 +122,7 @@ object ConnectSocketClient {
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 val pairPayload = mapOf(
+                    "deviceId" to deviceId,
                     "deviceName" to "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}",
                     "deviceModel" to Build.MODEL,
                     "androidVersion" to Build.VERSION.RELEASE
@@ -137,10 +153,20 @@ object ConnectSocketClient {
                                 }
                             }
                             if (!alts.contains(mac.host) && mac.host != host) alts.add(0, mac.host)
-                            val cfg = PairingConfig(host = host, port = port, token = token, name = name, altHosts = alts)
+                            val relayUrl = payload.get("relayUrl")?.asString.orEmpty().trim()
+                            val cfg = PairingConfig(
+                                host = host,
+                                port = port,
+                                token = token,
+                                name = name,
+                                altHosts = alts,
+                                relayUrl = relayUrl
+                            )
                             activeConfig = cfg
                             connectedHost = cfg.host
-                            hostCandidates = listOf(cfg.host) + cfg.altHosts
+                            usingRelay = false
+                            relayKey = null
+                            hostCandidates = buildCandidates(cfg)
                             hostIndex = 0
                             updateStatus(true, "Connected to $name")
                             handler.post { onApproved(cfg) }
@@ -175,6 +201,18 @@ object ConnectSocketClient {
 
     fun isActiveOrConnecting(): Boolean = isConnected || isConnecting
 
+    private fun buildCandidates(cfg: PairingConfig): List<String> = buildList {
+        add(cfg.host.trim())
+        cfg.altHosts.forEach { alt ->
+            val trimmed = alt.trim()
+            if (trimmed.isNotBlank() && !contains(trimmed)) add(trimmed)
+        }
+        val relay = cfg.relayUrl.trim()
+        if (relay.startsWith("ws://", ignoreCase = true) || relay.startsWith("wss://", ignoreCase = true)) {
+            if (!contains(relay)) add(relay)
+        }
+    }
+
     fun connect(config: PairingConfig) {
         // Avoid tearing down an already healthy OR in-flight connection to the exact same Mac
         if ((isConnected || isConnecting) && activeConfig == config && webSocket != null) {
@@ -183,13 +221,7 @@ object ConnectSocketClient {
         }
         cancelReconnect()
         activeConfig = config
-        hostCandidates = buildList {
-            add(config.host.trim())
-            config.altHosts.forEach { alt ->
-                val trimmed = alt.trim()
-                if (trimmed.isNotBlank() && !contains(trimmed)) add(trimmed)
-            }
-        }
+        hostCandidates = buildCandidates(config)
         hostIndex = 0
         manualDisconnect = false
         openSocket(config, hostCandidates[0])
@@ -204,10 +236,27 @@ object ConnectSocketClient {
         } catch (_: Exception) {
         }
 
+        val isRelay = targetHost.startsWith("ws://", ignoreCase = true) || targetHost.startsWith("wss://", ignoreCase = true)
+        usingRelay = isRelay
+        relayKey = if (isRelay) RelayCrypto.deriveKey(config.token) else null
         isConnecting = true
-        connectedHost = targetHost
-        val url = "ws://$targetHost:${config.port}"
-        val label = if (hostCandidates.size > 1) "$targetHost (${hostIndex + 1}/${hostCandidates.size})" else targetHost
+        connectedHost = if (isRelay) config.host else targetHost
+
+        val url = if (isRelay) {
+            val roomId = RelayCrypto.deriveRoomId(config.token)
+            val sep = if (targetHost.contains("?")) "&" else "?"
+            "${targetHost}${sep}room=${URLEncoder.encode(roomId, "UTF-8")}&role=phone&device=${URLEncoder.encode(deviceId, "UTF-8")}"
+        } else {
+            "ws://$targetHost:${config.port}"
+        }
+
+        val label = if (isRelay) {
+            "E2EE Relay"
+        } else if (hostCandidates.size > 1) {
+            "$targetHost (${hostIndex + 1}/${hostCandidates.size})"
+        } else {
+            targetHost
+        }
         updateStatus(false, "Connecting to $label...")
 
         val request = Request.Builder().url(url).build()
@@ -216,17 +265,26 @@ object ConnectSocketClient {
                 if (ws !== webSocket) return
                 val authPayload = mapOf(
                     "token" to config.token,
+                    "deviceId" to deviceId,
                     "deviceName" to "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}",
                     "deviceModel" to Build.MODEL,
                     "androidVersion" to Build.VERSION.RELEASE
                 )
-                ws.send(Protocol.envelope("auth", authPayload))
+                val plain = Protocol.envelope("auth", authPayload)
+                val k = relayKey
+                ws.send(if (isRelay && k != null) RelayCrypto.encryptJson(k, plain) else plain)
             }
 
             override fun onMessage(ws: WebSocket, text: String) {
                 if (ws !== webSocket) return
                 try {
-                    val obj = JsonParser.parseString(text).asJsonObject
+                    val k = relayKey
+                    val rawJson = if (isRelay && k != null) {
+                        RelayCrypto.decryptJson(k, text) ?: return
+                    } else {
+                        text
+                    }
+                    val obj = JsonParser.parseString(rawJson).asJsonObject
                     val type = obj.get("type")?.asString ?: return
                     val payload = if (obj.has("payload") && obj.get("payload").isJsonObject) {
                         obj.getAsJsonObject("payload")
@@ -238,7 +296,8 @@ object ConnectSocketClient {
                         "auth_ok" -> {
                             isConnecting = false
                             cancelReconnect()
-                            updateStatus(true, "Connected to ${payload.get("desktopName")?.asString ?: config.name}")
+                            val via = if (isRelay) " (E2EE Relay)" else ""
+                            updateStatus(true, "Connected to ${payload.get("desktopName")?.asString ?: config.name}$via")
                         }
                         "auth_error" -> {
                             isConnecting = false
@@ -310,12 +369,19 @@ object ConnectSocketClient {
 
     fun send(type: String, payload: Any) {
         val json = Protocol.envelope(type, payload)
-        webSocket?.send(json)
+        val k = relayKey
+        if (usingRelay && k != null) {
+            webSocket?.send(RelayCrypto.encryptJson(k, json))
+        } else {
+            webSocket?.send(json)
+        }
     }
 
     fun sendBinary(bytes: ByteArray): Boolean {
         val ws = webSocket ?: return false
-        return ws.send(bytes.toByteString(0, bytes.size))
+        val k = relayKey
+        val out = if (usingRelay && k != null) RelayCrypto.encryptBinary(k, bytes) else bytes
+        return ws.send(out.toByteString(0, out.size))
     }
 
     fun queuedBytes(): Long = webSocket?.queueSize() ?: 0L

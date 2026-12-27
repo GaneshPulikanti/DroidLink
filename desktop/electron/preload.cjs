@@ -3,6 +3,8 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 // Safe, typed bridge exposed as window.connectAPI in React
 contextBridge.exposeInMainWorld('connectAPI', {
   getStatus: () => ipcRenderer.invoke('connect:get-status'),
+  selectDevice: (deviceId) => ipcRenderer.invoke('connect:select-device', deviceId),
+  setRelayUrl: (url) => ipcRenderer.invoke('connect:set-relay-url', url),
   rotateToken: () => ipcRenderer.invoke('connect:rotate-token'),
   sendCommand: (type, payload) => ipcRenderer.invoke('connect:send-command', { type, payload }),
   copyText: (text) => ipcRenderer.invoke('connect:copy-text', text),
@@ -56,5 +58,10 @@ contextBridge.exposeInMainWorld('connectAPI', {
     const handler = (_evt, data) => callback(data);
     ipcRenderer.on('connect:file-progress', handler);
     return () => ipcRenderer.removeListener('connect:file-progress', handler);
+  },
+  onRelayStatus: (callback) => {
+    const handler = (_evt, data) => callback(data);
+    ipcRenderer.on('connect:relay-status', handler);
+    return () => ipcRenderer.removeListener('connect:relay-status', handler);
   },
 });

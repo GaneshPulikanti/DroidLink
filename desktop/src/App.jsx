@@ -201,6 +201,10 @@ export default function App() {
     demoModeRef.current = demoMode;
   }, [demoMode]);
   const [clientInfo, setClientInfo] = useState(null);
+  const [devices, setDevices] = useState([]);
+  const [activeDeviceId, setActiveDeviceId] = useState('');
+  const [relayUrlDraft, setRelayUrlDraft] = useState('');
+  const [relayStatus, setRelayStatus] = useState({ connected: false, status: 'Off' });
   const [pairing, setPairing] = useState(null);
   const [selectedHost, setSelectedHost] = useState('');
   const [deviceStatus, setDeviceStatus] = useState({
@@ -366,7 +370,11 @@ export default function App() {
     api.getStatus().then((s) => {
       setConnected(s.connected);
       setClientInfo(s.clientInfo);
+      setDevices(Array.isArray(s.devices) ? s.devices : []);
+      setActiveDeviceId(s.activeDeviceId || '');
       setPairing(s.pairing);
+      setRelayUrlDraft(s.pairing?.relayUrl || '');
+      if (s.relayStatus) setRelayStatus(s.relayStatus);
       setScrcpyRunning(Boolean(s.scrcpyRunning));
       if (s.connected) {
         if (s.clientInfo?.deviceName) {
@@ -388,6 +396,8 @@ export default function App() {
     const offStatus = api.onStatus((s) => {
       setConnected(s.connected);
       setClientInfo(s.clientInfo);
+      setDevices(Array.isArray(s.devices) ? s.devices : []);
+      setActiveDeviceId(s.activeDeviceId || '');
       setPairing(s.pairing);
       if (s.connected) {
         if (demoModeRef.current) {
@@ -447,8 +457,21 @@ export default function App() {
       })
       : () => { };
 
+    const offRelay = api.onRelayStatus
+      ? api.onRelayStatus((st) => setRelayStatus(st))
+      : () => { };
+
     const offEvent = api.onEvent((evt) => {
-      const { type, payload } = evt;
+      const { type, payload, isActiveDevice } = evt;
+      // Ignore background phones' UI state lists so switching phones stays clean
+      if (
+        isActiveDevice === false &&
+        type !== 'pair_request' &&
+        type !== 'server_error' &&
+        type !== 'file_progress'
+      ) {
+        return;
+      }
       switch (type) {
         case 'device_status':
           setDeviceStatus((prev) => ({ ...prev, ...payload }));
@@ -671,6 +694,7 @@ export default function App() {
       offStatus();
       offScrcpy();
       offFileProgress();
+      offRelay();
       offEvent();
     };
   }, [api, upsertTransfer]);
@@ -1580,6 +1604,43 @@ export default function App() {
     }
   }, [api]);
 
+  const handleSwitchDevice = async (deviceId) => {
+    if (!api?.selectDevice || deviceId === activeDeviceId) return;
+    const res = await api.selectDevice(deviceId);
+    if (res?.ok) {
+      setActiveDeviceId(deviceId);
+      setMessages([]);
+      setContacts([]);
+      setCalls([]);
+      setSims([]);
+      setNotifications([]);
+      setPhotos([]);
+      setPhotosTotal(0);
+      setVideos([]);
+      setVideosTotal(0);
+      setFilesEntries([]);
+      setSelectedPhotoIds([]);
+      setSelectedVideoIds([]);
+      setSelectedFileKeys([]);
+      setSelectedAddress('');
+      notify(`Switched to ${res.clientInfo?.deviceName || 'phone'}`);
+    } else if (res?.error) {
+      notify(res.error);
+    }
+  };
+
+  const handleSaveRelayUrl = async (e) => {
+    e?.preventDefault();
+    if (!api?.setRelayUrl) return;
+    const res = await api.setRelayUrl(relayUrlDraft.trim());
+    if (res?.ok) {
+      setPairing(res.pairing);
+      notify(res.relayUrl ? 'E2EE Relay saved — re-scan QR or reconnect on Wi-Fi!' : 'E2EE Relay turned OFF');
+    } else {
+      notify(res?.error || 'Invalid relay URL');
+    }
+  };
+
   const qrHost = selectedHost || pairing?.host || '';
   const altHosts = (pairing?.addresses || [])
     .map((a) => a.address)
@@ -1591,6 +1652,7 @@ export default function App() {
       port: pairing.port,
       token: pairing.token,
       name: pairing.name,
+      relayUrl: pairing.relayUrl || '',
     })
     : '';
 
@@ -1652,6 +1714,23 @@ export default function App() {
             </div>
             <span>{isLive ? `${deviceStatus.batteryLevel}%` : '—'}</span>
           </div>
+          {devices.length > 1 && (
+            <div className="device-switcher">
+              {devices.map((d) => (
+                <button
+                  key={d.deviceId}
+                  type="button"
+                  className={`device-switch-pill ${d.deviceId === activeDeviceId ? 'active' : ''}`}
+                  onClick={() => handleSwitchDevice(d.deviceId)}
+                  title={`${d.deviceName} (${d.transport === 'relay' ? 'E2EE Relay' : d.remoteIp})`}
+                >
+                  <span className="status-dot online" style={{ width: 6, height: 6 }} />
+                  <span className="dash-preview">{d.deviceName}</span>
+                  <span className="device-switch-tag">{d.transport === 'relay' ? 'Relay' : 'LAN'}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         <nav className="nav-list">
@@ -3193,8 +3272,32 @@ export default function App() {
                 <div className="kv-row">
                   <span>Phone Status</span>
                   <span className={connected ? 'pill-ok' : 'pill-warn'}>
-                    {connected ? `Connected (${clientInfo?.deviceName})` : 'Waiting for phone'}
+                    {connected
+                      ? `${devices.length} connected (Active: ${clientInfo?.deviceName})`
+                      : 'Waiting for phone'}
                   </span>
+                </div>
+                <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, marginTop: 4 }} className="stack-sm">
+                  <div className="device-row">
+                    <span style={{ fontSize: 12.5, fontWeight: 700 }}>Built-in E2EE Relay (No Tailscale)</span>
+                    <span className={relayStatus.connected ? 'pill-ok' : 'pill-muted'}>
+                      {relayStatus.status || 'Off'}
+                    </span>
+                  </div>
+                  <form className="row-sm" onSubmit={handleSaveRelayUrl}>
+                    <input
+                      className="input"
+                      placeholder="wss://your-relay.fly.dev (blank = LAN/Tailscale only)"
+                      value={relayUrlDraft}
+                      onChange={(e) => setRelayUrlDraft(e.target.value)}
+                    />
+                    <button className="btn btn-sm btn-primary" type="submit">
+                      Save
+                    </button>
+                  </form>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.4 }}>
+                    Deploy <code>relay/</code> once on Fly.io / Render / Railway (free) so <strong>all phones work on Jio/Airtel 5G or any Wi-Fi with zero extra apps</strong>. Same Wi-Fi still connects directly offline!
+                  </div>
                 </div>
                 <div className="note-box">
                   <strong>Oppo F19 Pro (ColorOS) Setup:</strong> After installing the companion APK, set Battery →{' '}

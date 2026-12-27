@@ -6,10 +6,13 @@ const path = require('node:path');
 const { spawn, execFile } = require('node:child_process');
 const { ConnectWSServer, DEFAULT_PORT } = require('./wsServer.cjs');
 const { DroidLinkFileServer, FILE_PORT } = require('./fileServer.cjs');
+const { RelayClient } = require('./relayClient.cjs');
 
 let mainWindow = null;
 let wsServer = null;
 let fileServer = null;
+let relayClient = null;
+let relayStatus = { connected: false, status: 'Off' };
 let scrcpyProc = null;
 let lastRingingAlertAt = 0;
 
@@ -26,6 +29,7 @@ function loadOrCreateConfig() {
         token: raw.token,
         desktopName: raw.desktopName || os.hostname().replace(/\.local$/, ''),
         port: Number(raw.port) || DEFAULT_PORT,
+        relayUrl: typeof raw.relayUrl === 'string' ? raw.relayUrl.trim() : '',
       };
     }
   } catch {
@@ -36,6 +40,7 @@ function loadOrCreateConfig() {
     token: crypto.randomBytes(24).toString('hex'),
     desktopName: os.hostname().replace(/\.local$/, ''),
     port: DEFAULT_PORT,
+    relayUrl: '',
   };
   saveConfig(config);
   return config;
@@ -158,6 +163,7 @@ app.whenReady().then(() => {
     token: config.token,
     desktopName: config.desktopName,
     port: config.port,
+    relayUrl: config.relayUrl,
     onVideoFrame: (buf) => {
       if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isLoading()) return;
       emitToRenderer('connect:video', buf);
@@ -220,6 +226,21 @@ app.whenReady().then(() => {
   });
   fileServer.start();
 
+  relayClient = new RelayClient({
+    getToken: () => config.token,
+    getRelayUrl: () => config.relayUrl,
+    onMessage: (deviceId, msg, sendFn) => wsServer.handleRelayMessage(deviceId, msg, sendFn),
+    onBinary: (deviceId, buf) => wsServer.handleRelayBinary(deviceId, buf),
+    onPeerDisconnected: (deviceId) => wsServer.handleRelayDisconnect(deviceId),
+    onStatus: (st) => {
+      relayStatus = st;
+      emitToRenderer('connect:relay-status', st);
+    },
+  });
+  if (config.relayUrl) {
+    relayClient.start();
+  }
+
   installAppMenu();
   createWindow();
 
@@ -260,18 +281,39 @@ app.whenReady().then(() => {
 
   // IPC Handlers — strictly scoped bridge between React UI and OS/WebSocket
   ipcMain.handle('connect:get-status', () => ({
-    connected: Boolean(wsServer.client && wsServer.client.readyState === 1),
+    connected: wsServer.isConnected(),
+    activeDeviceId: wsServer.activeDeviceId,
     clientInfo: wsServer.clientInfo,
+    devices: wsServer.listDevices(),
     pairing: wsServer.getPairingInfo(),
+    relayStatus,
     scrcpyRunning: Boolean(scrcpyProc),
     filePort: FILE_PORT,
   }));
+
+  ipcMain.handle('connect:select-device', (_evt, deviceId) => {
+    return wsServer.selectDevice(String(deviceId || ''));
+  });
+
+  ipcMain.handle('connect:set-relay-url', (_evt, rawUrl) => {
+    const clean = String(rawUrl || '').trim();
+    if (clean && !/^wss?:\/\//i.test(clean)) {
+      return { ok: false, error: 'Relay URL must start with wss:// or ws://' };
+    }
+    config.relayUrl = clean;
+    saveConfig(config);
+    wsServer.setRelayUrl(clean);
+    if (clean) relayClient.reconnect();
+    else relayClient.stop();
+    return { ok: true, relayUrl: clean, pairing: wsServer.getPairingInfo() };
+  });
 
   ipcMain.handle('connect:rotate-token', () => {
     const newToken = crypto.randomBytes(24).toString('hex');
     config.token = newToken;
     saveConfig(config);
     wsServer.setToken(newToken);
+    if (config.relayUrl) relayClient.reconnect();
     return wsServer.getPairingInfo();
   });
 
@@ -633,6 +675,7 @@ app.on('before-quit', () => {
       // ignore
     }
   }
+  if (relayClient) relayClient.stop();
   if (fileServer) fileServer.stop();
   if (wsServer) wsServer.stop();
 });

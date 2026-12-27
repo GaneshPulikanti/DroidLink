@@ -20,10 +20,6 @@ function isPrivateOrTailscaleIp(ip) {
   return false;
 }
 
-/**
- * Finds the best local IPv4 address for phone <-> Mac pairing on Wi-Fi.
- * Prefers typical Wi-Fi interfaces (en0 / wlan0) and skips loopback/virtual.
- */
 function getLocalAddresses() {
   const nets = os.networkInterfaces();
   const wifi = [];
@@ -33,10 +29,8 @@ function getLocalAddresses() {
   for (const [name, addrs] of Object.entries(nets)) {
     for (const addr of addrs || []) {
       if (addr.family !== 'IPv4' || addr.internal) continue;
-      // Tailscale assigns CGNAT addresses in 100.64.0.0/10 on utun* interfaces
       const octets = addr.address.split('.').map(Number);
-      const isTailscale =
-        octets[0] === 100 && octets[1] >= 64 && octets[1] <= 127;
+      const isTailscale = octets[0] === 100 && octets[1] >= 64 && octets[1] <= 127;
 
       if (isTailscale) {
         tailscale.push({ name, address: addr.address, label: 'Tailscale (Anywhere)' });
@@ -59,9 +53,6 @@ function safeTokenEqual(a, b) {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-/**
- * Lightweight regex to spot 4-to-8 digit OTP codes in incoming SMS messages.
- */
 function extractOtpCode(body) {
   if (typeof body !== 'string') return null;
   if (!/(otp|code|verification|verify|pin|passcode|login)/i.test(body)) {
@@ -71,21 +62,91 @@ function extractOtpCode(body) {
   return match ? match[1] : null;
 }
 
+function computeDeviceId(info, fallbackIp) {
+  if (info?.deviceId && typeof info.deviceId === 'string' && info.deviceId.trim()) {
+    return info.deviceId.trim().slice(0, 32);
+  }
+  const seed = `${info?.deviceName || 'Android'}:${info?.deviceModel || ''}:${fallbackIp || ''}`;
+  return crypto.createHash('sha256').update(seed).digest('hex').slice(0, 12);
+}
+
+/**
+ * Multi-phone WebSocket server supporting:
+ * - Multiple simultaneously connected Android devices on local Wi-Fi / Tailscale
+ * - Seamless attachment of remote devices coming through DroidLink's E2EE Relay
+ * - Zero breaking changes for existing single-device callers (.client / .clientInfo)
+ */
 class ConnectWSServer {
-  constructor({ token, desktopName, port = DEFAULT_PORT, onEvent, onStatusChange, onVideoFrame }) {
+  constructor({ token, desktopName, port = DEFAULT_PORT, relayUrl = '', onEvent, onStatusChange, onVideoFrame }) {
     this.token = token;
     this.desktopName = desktopName;
     this.port = port;
+    this.relayUrl = relayUrl || '';
     this.onEvent = onEvent;
     this.onStatusChange = onStatusChange;
     this.onVideoFrame = onVideoFrame;
     this.wss = null;
     this.udp = null;
-    this.client = null;
-    this.clientInfo = null;
+    this.clients = new Map(); // deviceId -> { deviceId, socket?, sendFn?, closeFn?, info, transport }
+    this.activeDeviceId = null;
     this.pingTimer = null;
     this.pendingPairs = new Map();
     this.desktopId = crypto.createHash('sha256').update(`${desktopName}:${os.hostname()}`).digest('hex').slice(0, 12);
+  }
+
+  get client() {
+    const active = this._getActiveEntry();
+    if (!active) return null;
+    if (active.socket) return active.socket;
+    // Virtual relay device looks like an open socket to callers checking readyState === 1
+    return { readyState: 1, __virtual: true };
+  }
+
+  get clientInfo() {
+    return this._getActiveEntry()?.info || null;
+  }
+
+  _getActiveEntry() {
+    if (this.activeDeviceId && this.clients.has(this.activeDeviceId)) {
+      return this.clients.get(this.activeDeviceId);
+    }
+    const first = this.clients.values().next().value || null;
+    if (first) this.activeDeviceId = first.deviceId;
+    return first;
+  }
+
+  isConnected() {
+    return this.clients.size > 0;
+  }
+
+  listDevices() {
+    const activeId = this._getActiveEntry()?.deviceId || null;
+    return [...this.clients.values()].map((e) => ({
+      deviceId: e.deviceId,
+      deviceName: e.info.deviceName || 'Android Phone',
+      deviceModel: e.info.deviceModel || '',
+      androidVersion: e.info.androidVersion || '',
+      remoteIp: e.info.remoteIp || '',
+      transport: e.transport || 'lan',
+      connectedAt: e.info.connectedAt || Date.now(),
+      active: e.deviceId === activeId,
+    }));
+  }
+
+  selectDevice(deviceId) {
+    if (!this.clients.has(deviceId)) {
+      return { ok: false, error: 'Device not connected' };
+    }
+    this.activeDeviceId = deviceId;
+    const entry = this.clients.get(deviceId);
+    this._sendEntry(entry, { type: 'request_sync', timestamp: Date.now(), payload: {} });
+    this._emitStatus();
+    return { ok: true, activeDeviceId: deviceId, clientInfo: entry.info };
+  }
+
+  setRelayUrl(url) {
+    this.relayUrl = String(url || '').trim();
+    this._emitStatus();
   }
 
   getPairingInfo() {
@@ -96,28 +157,28 @@ class ConnectWSServer {
       port: this.port,
       token: this.token,
       name: this.desktopName,
+      relayUrl: this.relayUrl,
       addresses: addrs,
     };
   }
 
   setToken(newToken) {
     this.token = newToken;
-    // Disconnect current client when token is regenerated
-    if (this.client) {
+    for (const entry of [...this.clients.values()]) {
       try {
-        this.client.close(4001, 'Pairing token rotated');
+        if (entry.socket) entry.socket.close(4001, 'Pairing token rotated');
+        else entry.closeFn?.();
       } catch {
         // ignore
       }
-      this.client = null;
-      this.clientInfo = null;
-      this._emitStatus();
     }
+    this.clients.clear();
+    this.activeDeviceId = null;
+    this._emitStatus();
   }
 
   start() {
     if (this.wss) return;
-
     this.wss = new WebSocketServer({
       host: '0.0.0.0',
       port: this.port,
@@ -138,13 +199,13 @@ class ConnectWSServer {
     });
 
     this.wss.on('connection', (socket, req) => {
-      // Disable Nagle's algorithm so video frames and touch inputs leave immediately
       try {
         req.socket.setNoDelay(true);
       } catch {
         // ignore
       }
       let authenticated = false;
+      let boundDeviceId = null;
       const remoteIp = req.socket.remoteAddress?.replace(/^::ffff:/, '') || 'unknown';
 
       const authTimeout = setTimeout(() => {
@@ -154,9 +215,8 @@ class ConnectWSServer {
       }, 10000);
 
       socket.on('message', (raw, isBinary) => {
-        // Fast binary path for hardware H.264 screen mirror frames
         if (isBinary) {
-          if (authenticated && this.onVideoFrame) {
+          if (authenticated && this.onVideoFrame && boundDeviceId === this._getActiveEntry()?.deviceId) {
             this.onVideoFrame(raw);
           }
           return;
@@ -168,7 +228,6 @@ class ConnectWSServer {
         } catch {
           return;
         }
-
         if (!msg || typeof msg.type !== 'string') return;
 
         if (!authenticated) {
@@ -177,6 +236,7 @@ class ConnectWSServer {
             const requestId = crypto.randomUUID();
             const info = {
               requestId,
+              deviceId: msg.payload?.deviceId || '',
               deviceName: msg.payload?.deviceName || 'Android Phone',
               deviceModel: msg.payload?.deviceModel || '',
               androidVersion: msg.payload?.androidVersion || '',
@@ -193,7 +253,15 @@ class ConnectWSServer {
                 }
               }
             }, 45000);
-            this.pendingPairs.set(requestId, { socket, info, expiry, markAuthenticated: () => { authenticated = true; } });
+            this.pendingPairs.set(requestId, {
+              socket,
+              info,
+              expiry,
+              markAuthenticated: (devId) => {
+                authenticated = true;
+                boundDeviceId = devId;
+              },
+            });
             socket.once('close', () => {
               const entry = this.pendingPairs.get(requestId);
               if (entry) {
@@ -201,24 +269,22 @@ class ConnectWSServer {
                 this.pendingPairs.delete(requestId);
               }
             });
-            this.onEvent({
-              type: 'pair_request',
-              timestamp: Date.now(),
-              payload: info,
-            });
+            this.onEvent({ type: 'pair_request', timestamp: Date.now(), payload: info });
             return;
           }
 
           if (msg.type === 'auth' && safeTokenEqual(msg.payload?.token, this.token)) {
             authenticated = true;
             clearTimeout(authTimeout);
-            this._acceptAuthenticatedSocket(socket, {
+            const info = {
+              deviceId: msg.payload.deviceId || '',
               deviceName: msg.payload.deviceName || 'Android Phone',
               deviceModel: msg.payload.deviceModel || '',
               androidVersion: msg.payload.androidVersion || '',
               remoteIp,
               connectedAt: Date.now(),
-            }, false);
+            };
+            boundDeviceId = this._acceptAuthenticatedSocket(socket, info, false);
           } else {
             this._sendRaw(socket, {
               type: 'auth_error',
@@ -231,54 +297,125 @@ class ConnectWSServer {
         }
 
         if (msg.type === 'pong') return;
-
-        // Auto-extract OTP on desktop as a fallback even if Android didn't send it
-        if (msg.type === 'sms_received' && msg.payload && !msg.payload.otpCode) {
-          const otp = extractOtpCode(msg.payload.body);
-          if (otp) msg.payload.otpCode = otp;
-        }
-
-        this.onEvent({
-          type: msg.type,
-          id: msg.id,
-          timestamp: msg.timestamp || Date.now(),
-          payload: msg.payload || {},
-        });
+        this.handleDeviceMessage(boundDeviceId, msg);
       });
 
       socket.on('close', () => {
         clearTimeout(authTimeout);
-        if (this.client === socket) {
-          this.client = null;
-          this.clientInfo = null;
-          this._emitStatus();
+        if (boundDeviceId) {
+          const cur = this.clients.get(boundDeviceId);
+          if (cur && cur.socket === socket) {
+            this.clients.delete(boundDeviceId);
+            if (this.activeDeviceId === boundDeviceId) {
+              this.activeDeviceId = this.clients.keys().next().value || null;
+            }
+            this._emitStatus();
+          }
         }
       });
 
       socket.on('error', () => {
-        // close handler will clean up
+        // close handler cleans up
       });
     });
 
-    // Heartbeat keep-alive every 25s
+    // Heartbeat keep-alive every 25s across all connected phones
     this.pingTimer = setInterval(() => {
-      if (this.client && this.client.readyState === 1) {
-        this._sendRaw(this.client, { type: 'ping', timestamp: Date.now(), payload: {} });
+      for (const entry of this.clients.values()) {
+        if (entry.socket && entry.socket.readyState === 1) {
+          this._sendRaw(entry.socket, { type: 'ping', timestamp: Date.now(), payload: {} });
+        }
       }
     }, 25000);
   }
 
+  /**
+   * Registers/updates a phone connected over the built-in E2EE Relay.
+   */
+  handleRelayMessage(deviceId, rawMsg, sendFn) {
+    if (!rawMsg || typeof rawMsg.type !== 'string') return;
+    if (rawMsg.type === 'auth') {
+      const id = computeDeviceId(rawMsg.payload, 'relay');
+      const existing = this.clients.get(id);
+      // Prefer direct LAN if this exact device already has a live LAN socket
+      if (existing && existing.transport === 'lan' && existing.socket?.readyState === 1) {
+        return;
+      }
+      const info = {
+        deviceId: id,
+        deviceName: rawMsg.payload?.deviceName || 'Android Phone',
+        deviceModel: rawMsg.payload?.deviceModel || '',
+        androidVersion: rawMsg.payload?.androidVersion || '',
+        remoteIp: 'E2EE Relay',
+        connectedAt: Date.now(),
+      };
+      this.clients.set(id, { deviceId: id, sendFn, info, transport: 'relay' });
+      if (!this.activeDeviceId) this.activeDeviceId = id;
+      sendFn({ type: 'auth_ok', timestamp: Date.now(), payload: { desktopName: this.desktopName } });
+      sendFn({ type: 'request_sync', timestamp: Date.now(), payload: {} });
+      this._emitStatus();
+      return;
+    }
+
+    const id = deviceId || this.activeDeviceId;
+    if (!id || !this.clients.has(id)) return;
+    this.handleDeviceMessage(id, rawMsg);
+  }
+
+  handleRelayDisconnect(deviceId) {
+    const cur = this.clients.get(deviceId);
+    if (cur && cur.transport === 'relay') {
+      this.clients.delete(deviceId);
+      if (this.activeDeviceId === deviceId) {
+        this.activeDeviceId = this.clients.keys().next().value || null;
+      }
+      this._emitStatus();
+    }
+  }
+
+  handleRelayBinary(deviceId, buf) {
+    if (this.onVideoFrame && deviceId === this._getActiveEntry()?.deviceId) {
+      this.onVideoFrame(buf);
+    }
+  }
+
+  handleDeviceMessage(deviceId, msg) {
+    if (msg.type === 'sms_received' && msg.payload && !msg.payload.otpCode) {
+      const otp = extractOtpCode(msg.payload.body);
+      if (otp) msg.payload.otpCode = otp;
+    }
+    this.onEvent({
+      type: msg.type,
+      id: msg.id,
+      deviceId,
+      isActiveDevice: deviceId === this._getActiveEntry()?.deviceId,
+      timestamp: msg.timestamp || Date.now(),
+      payload: msg.payload || {},
+    });
+  }
+
   _acceptAuthenticatedSocket(socket, info, sendPairPayload) {
-    if (this.client && this.client !== socket) {
+    const deviceId = computeDeviceId(info, info.remoteIp);
+    const prev = this.clients.get(deviceId);
+    if (prev && prev.socket && prev.socket !== socket) {
       try {
-        this.client.close(4002, 'Replaced by new connection');
+        prev.socket.close(4002, 'Replaced by new connection');
       } catch {
         // ignore
       }
     }
 
-    this.client = socket;
-    this.clientInfo = info;
+    const fullInfo = { ...info, deviceId };
+    this.clients.set(deviceId, {
+      deviceId,
+      socket,
+      info: fullInfo,
+      transport: 'lan',
+    });
+
+    if (!this.activeDeviceId || !this.clients.has(this.activeDeviceId)) {
+      this.activeDeviceId = deviceId;
+    }
 
     if (sendPairPayload) {
       const pairing = this.getPairingInfo();
@@ -294,23 +431,20 @@ class ConnectWSServer {
           port: pairing.port,
           token: pairing.token,
           name: pairing.name,
+          relayUrl: pairing.relayUrl || '',
         },
       });
     } else {
       this._sendRaw(socket, {
         type: 'auth_ok',
         timestamp: Date.now(),
-        payload: { desktopName: this.desktopName },
+        payload: { desktopName: this.desktopName, deviceId },
       });
     }
 
-    this._sendRaw(socket, {
-      type: 'request_sync',
-      timestamp: Date.now(),
-      payload: {},
-    });
-
+    this._sendRaw(socket, { type: 'request_sync', timestamp: Date.now(), payload: {} });
     this._emitStatus();
+    return deviceId;
   }
 
   respondToPairRequest(requestId, allow) {
@@ -333,10 +467,10 @@ class ConnectWSServer {
       return { ok: true, allowed: false };
     }
 
-    entry.markAuthenticated();
-    this._acceptAuthenticatedSocket(
+    const devId = this._acceptAuthenticatedSocket(
       entry.socket,
       {
+        deviceId: entry.info.deviceId,
         deviceName: entry.info.deviceName,
         deviceModel: entry.info.deviceModel,
         androidVersion: entry.info.androidVersion,
@@ -345,6 +479,9 @@ class ConnectWSServer {
       },
       true
     );
+    entry.markAuthenticated(devId);
+    this.activeDeviceId = devId;
+    this._emitStatus();
     return { ok: true, allowed: true };
   }
 
@@ -380,13 +517,25 @@ class ConnectWSServer {
     }
   }
 
-  send(type, payload = {}) {
-    if (!this.client || this.client.readyState !== 1) {
+  send(type, payload = {}, targetDeviceId = null) {
+    const entry = targetDeviceId ? this.clients.get(targetDeviceId) : this._getActiveEntry();
+    if (!entry) {
+      return { ok: false, error: 'Phone is not connected' };
+    }
+    if (entry.socket && entry.socket.readyState !== 1) {
       return { ok: false, error: 'Phone is not connected' };
     }
     const id = crypto.randomUUID();
-    this._sendRaw(this.client, { type, id, timestamp: Date.now(), payload });
-    return { ok: true, id };
+    this._sendEntry(entry, { type, id, timestamp: Date.now(), payload });
+    return { ok: true, id, deviceId: entry.deviceId };
+  }
+
+  _sendEntry(entry, obj) {
+    if (entry.socket) {
+      this._sendRaw(entry.socket, obj);
+    } else if (entry.sendFn) {
+      entry.sendFn(obj);
+    }
   }
 
   _sendRaw(socket, obj) {
@@ -396,9 +545,12 @@ class ConnectWSServer {
   }
 
   _emitStatus() {
+    const active = this._getActiveEntry();
     this.onStatusChange({
-      connected: Boolean(this.client && this.client.readyState === 1),
-      clientInfo: this.clientInfo,
+      connected: Boolean(active),
+      activeDeviceId: active?.deviceId || null,
+      clientInfo: active?.info || null,
+      devices: this.listDevices(),
       pairing: this.getPairingInfo(),
     });
   }
@@ -408,14 +560,15 @@ class ConnectWSServer {
       clearInterval(this.pingTimer);
       this.pingTimer = null;
     }
-    if (this.client) {
+    for (const entry of this.clients.values()) {
       try {
-        this.client.close();
+        if (entry.socket) entry.socket.close();
+        else entry.closeFn?.();
       } catch {
         // ignore
       }
-      this.client = null;
     }
+    this.clients.clear();
     if (this.udp) {
       try {
         this.udp.close();

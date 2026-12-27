@@ -16,6 +16,7 @@ class PairingStore(context: Context) {
             .putInt("port", config.port)
             .putString("token", config.token.trim())
             .putString("name", config.name)
+            .putString("relayUrl", config.relayUrl.trim())
             .apply()
     }
 
@@ -33,7 +34,8 @@ class PairingStore(context: Context) {
             port = prefs.getInt("port", 8765),
             token = token,
             name = prefs.getString("name", "Mac Desktop") ?: "Mac Desktop",
-            altHosts = alts
+            altHosts = alts,
+            relayUrl = prefs.getString("relayUrl", "").orEmpty().trim()
         )
     }
 
