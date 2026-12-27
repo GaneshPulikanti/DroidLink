@@ -39,6 +39,14 @@ class PairingStore(context: Context) {
         )
     }
 
+    fun saveDeviceName(name: String) {
+        prefs.edit().putString("customDeviceName", name.trim()).apply()
+    }
+
+    fun loadDeviceName(): String {
+        return prefs.getString("customDeviceName", "").orEmpty().trim()
+    }
+
     fun clear() {
         prefs.edit().clear().apply()
     }

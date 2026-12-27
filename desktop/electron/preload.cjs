@@ -4,6 +4,8 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 contextBridge.exposeInMainWorld('connectAPI', {
   getStatus: () => ipcRenderer.invoke('connect:get-status'),
   selectDevice: (deviceId) => ipcRenderer.invoke('connect:select-device', deviceId),
+  setDesktopName: (name) => ipcRenderer.invoke('connect:set-desktop-name', name),
+  renameDevice: (deviceId, name) => ipcRenderer.invoke('connect:rename-device', { deviceId, name }),
   setRelayUrl: (url) => ipcRenderer.invoke('connect:set-relay-url', url),
   rotateToken: () => ipcRenderer.invoke('connect:rotate-token'),
   sendCommand: (type, payload) => ipcRenderer.invoke('connect:send-command', { type, payload }),

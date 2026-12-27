@@ -11,6 +11,7 @@ import android.provider.ContactsContract
 import android.provider.Telephony
 import android.telephony.SubscriptionManager
 import com.ganesh.connect.data.CallLogItem
+import com.ganesh.connect.data.PairingStore
 import com.ganesh.connect.data.Protocol
 import com.ganesh.connect.data.SmsItem
 
@@ -24,9 +25,13 @@ object PhoneDataHelper {
         val pct = if (level >= 0 && scale > 0) (level * 100 / scale) else 0
         val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
             status == BatteryManager.BATTERY_STATUS_FULL
+        val customName = PairingStore(context).loadDeviceName()
+        val displayName = customName.ifBlank {
+            "${android.os.Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${android.os.Build.MODEL}"
+        }
 
         return mapOf(
-            "deviceName" to "${android.os.Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${android.os.Build.MODEL}",
+            "deviceName" to displayName,
             "batteryLevel" to pct,
             "isCharging" to charging,
             "networkType" to "Wi-Fi / Mobile",

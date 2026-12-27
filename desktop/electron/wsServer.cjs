@@ -77,11 +77,12 @@ function computeDeviceId(info, fallbackIp) {
  * - Zero breaking changes for existing single-device callers (.client / .clientInfo)
  */
 class ConnectWSServer {
-  constructor({ token, desktopName, port = DEFAULT_PORT, relayUrl = '', onEvent, onStatusChange, onVideoFrame }) {
+  constructor({ token, desktopName, port = DEFAULT_PORT, relayUrl = '', deviceNames = {}, onEvent, onStatusChange, onVideoFrame }) {
     this.token = token;
     this.desktopName = desktopName;
     this.port = port;
     this.relayUrl = relayUrl || '';
+    this.deviceNames = { ...(deviceNames || {}) };
     this.onEvent = onEvent;
     this.onStatusChange = onStatusChange;
     this.onVideoFrame = onVideoFrame;
@@ -92,6 +93,53 @@ class ConnectWSServer {
     this.pingTimer = null;
     this.pendingPairs = new Map();
     this.desktopId = crypto.createHash('sha256').update(`${desktopName}:${os.hostname()}`).digest('hex').slice(0, 12);
+  }
+
+  _displayNameFor(deviceId, rawName) {
+    const custom = this.deviceNames[deviceId];
+    return (typeof custom === 'string' && custom.trim()) ? custom.trim() : (rawName || 'Android Phone');
+  }
+
+  setDesktopName(newName) {
+    const clean = String(newName || '').trim().slice(0, 48);
+    if (!clean) return { ok: false, error: 'Enter a non-empty Mac name' };
+    this.desktopName = clean;
+    for (const entry of this.clients.values()) {
+      this._sendEntry(entry, {
+        type: 'desktop_name',
+        timestamp: Date.now(),
+        payload: { name: clean },
+      });
+    }
+    this._emitStatus();
+    return { ok: true, name: clean, pairing: this.getPairingInfo() };
+  }
+
+  setDeviceNickname(deviceId, rawNick) {
+    if (!deviceId) return { ok: false, error: 'Missing deviceId' };
+    const clean = String(rawNick || '').trim().slice(0, 48);
+    if (clean) {
+      this.deviceNames[deviceId] = clean;
+    } else {
+      delete this.deviceNames[deviceId];
+    }
+    const entry = this.clients.get(deviceId);
+    if (entry) {
+      entry.info.deviceName = this._displayNameFor(deviceId, entry.info.rawDeviceName || entry.info.deviceName);
+      this._sendEntry(entry, {
+        type: 'set_device_name',
+        timestamp: Date.now(),
+        payload: { name: clean },
+      });
+    }
+    this._emitStatus();
+    return {
+      ok: true,
+      deviceId,
+      name: entry ? entry.info.deviceName : clean,
+      devices: this.listDevices(),
+      deviceNames: { ...this.deviceNames },
+    };
   }
 
   get client() {
@@ -123,7 +171,8 @@ class ConnectWSServer {
     const activeId = this._getActiveEntry()?.deviceId || null;
     return [...this.clients.values()].map((e) => ({
       deviceId: e.deviceId,
-      deviceName: e.info.deviceName || 'Android Phone',
+      deviceName: this._displayNameFor(e.deviceId, e.info.rawDeviceName || e.info.deviceName),
+      rawDeviceName: e.info.rawDeviceName || e.info.deviceName || 'Android Phone',
       deviceModel: e.info.deviceModel || '',
       androidVersion: e.info.androidVersion || '',
       remoteIp: e.info.remoteIp || '',
@@ -341,9 +390,11 @@ class ConnectWSServer {
       if (existing && existing.transport === 'lan' && existing.socket?.readyState === 1) {
         return;
       }
+      const rawName = rawMsg.payload?.deviceName || 'Android Phone';
       const info = {
         deviceId: id,
-        deviceName: rawMsg.payload?.deviceName || 'Android Phone',
+        rawDeviceName: rawName,
+        deviceName: this._displayNameFor(id, rawName),
         deviceModel: rawMsg.payload?.deviceModel || '',
         androidVersion: rawMsg.payload?.androidVersion || '',
         remoteIp: 'E2EE Relay',
@@ -384,6 +435,16 @@ class ConnectWSServer {
       const otp = extractOtpCode(msg.payload.body);
       if (otp) msg.payload.otpCode = otp;
     }
+    if (msg.type === 'device_status' && msg.payload) {
+      const entry = this.clients.get(deviceId);
+      const custom = this.deviceNames[deviceId];
+      if (typeof custom === 'string' && custom.trim()) {
+        msg.payload.deviceName = custom.trim();
+      } else if (entry && msg.payload.deviceName) {
+        entry.info.rawDeviceName = msg.payload.deviceName;
+        entry.info.deviceName = msg.payload.deviceName;
+      }
+    }
     this.onEvent({
       type: msg.type,
       id: msg.id,
@@ -405,7 +466,13 @@ class ConnectWSServer {
       }
     }
 
-    const fullInfo = { ...info, deviceId };
+    const rawName = info.rawDeviceName || info.deviceName || 'Android Phone';
+    const fullInfo = {
+      ...info,
+      deviceId,
+      rawDeviceName: rawName,
+      deviceName: this._displayNameFor(deviceId, rawName),
+    };
     this.clients.set(deviceId, {
       deviceId,
       socket,

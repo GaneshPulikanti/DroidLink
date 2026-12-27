@@ -30,6 +30,7 @@ function loadOrCreateConfig() {
         desktopName: raw.desktopName || os.hostname().replace(/\.local$/, ''),
         port: Number(raw.port) || DEFAULT_PORT,
         relayUrl: typeof raw.relayUrl === 'string' ? raw.relayUrl.trim() : '',
+        deviceNames: raw.deviceNames && typeof raw.deviceNames === 'object' ? raw.deviceNames : {},
       };
     }
   } catch {
@@ -41,6 +42,7 @@ function loadOrCreateConfig() {
     desktopName: os.hostname().replace(/\.local$/, ''),
     port: DEFAULT_PORT,
     relayUrl: '',
+    deviceNames: {},
   };
   saveConfig(config);
   return config;
@@ -164,6 +166,7 @@ app.whenReady().then(() => {
     desktopName: config.desktopName,
     port: config.port,
     relayUrl: config.relayUrl,
+    deviceNames: config.deviceNames,
     onVideoFrame: (buf) => {
       if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isLoading()) return;
       emitToRenderer('connect:video', buf);
@@ -293,6 +296,24 @@ app.whenReady().then(() => {
 
   ipcMain.handle('connect:select-device', (_evt, deviceId) => {
     return wsServer.selectDevice(String(deviceId || ''));
+  });
+
+  ipcMain.handle('connect:set-desktop-name', (_evt, newName) => {
+    const res = wsServer.setDesktopName(newName);
+    if (res.ok) {
+      config.desktopName = res.name;
+      saveConfig(config);
+    }
+    return res;
+  });
+
+  ipcMain.handle('connect:rename-device', (_evt, { deviceId, name }) => {
+    const res = wsServer.setDeviceNickname(String(deviceId || ''), name);
+    if (res.ok) {
+      config.deviceNames = res.deviceNames;
+      saveConfig(config);
+    }
+    return res;
   });
 
   ipcMain.handle('connect:set-relay-url', (_evt, rawUrl) => {

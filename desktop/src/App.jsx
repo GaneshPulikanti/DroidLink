@@ -205,6 +205,8 @@ export default function App() {
   const [activeDeviceId, setActiveDeviceId] = useState('');
   const [relayUrlDraft, setRelayUrlDraft] = useState('');
   const [relayStatus, setRelayStatus] = useState({ connected: false, status: 'Off' });
+  const [desktopNameDraft, setDesktopNameDraft] = useState('');
+  const [phoneNameDraft, setPhoneNameDraft] = useState('');
   const [pairing, setPairing] = useState(null);
   const [selectedHost, setSelectedHost] = useState('');
   const [deviceStatus, setDeviceStatus] = useState({
@@ -373,6 +375,8 @@ export default function App() {
       setDevices(Array.isArray(s.devices) ? s.devices : []);
       setActiveDeviceId(s.activeDeviceId || '');
       setPairing(s.pairing);
+      setDesktopNameDraft(s.pairing?.name || '');
+      setPhoneNameDraft(s.clientInfo?.deviceName || '');
       setRelayUrlDraft(s.pairing?.relayUrl || '');
       if (s.relayStatus) setRelayStatus(s.relayStatus);
       setScrcpyRunning(Boolean(s.scrcpyRunning));
@@ -399,6 +403,8 @@ export default function App() {
       setDevices(Array.isArray(s.devices) ? s.devices : []);
       setActiveDeviceId(s.activeDeviceId || '');
       setPairing(s.pairing);
+      if (s.clientInfo?.deviceName) setPhoneNameDraft(s.clientInfo.deviceName);
+      if (s.pairing?.name) setDesktopNameDraft((prev) => prev || s.pairing.name);
       if (s.connected) {
         if (demoModeRef.current) {
           // Wipe all sample demo data the instant a real phone connects
@@ -1638,6 +1644,32 @@ export default function App() {
       notify(res.relayUrl ? 'E2EE Relay saved — re-scan QR or reconnect on Wi-Fi!' : 'E2EE Relay turned OFF');
     } else {
       notify(res?.error || 'Invalid relay URL');
+    }
+  };
+
+  const handleSaveDesktopName = async (e) => {
+    e?.preventDefault();
+    if (!api?.setDesktopName) return;
+    const res = await api.setDesktopName(desktopNameDraft.trim());
+    if (res?.ok) {
+      setPairing(res.pairing);
+      notify(`Mac renamed to "${res.name}"`);
+    } else {
+      notify(res?.error || 'Could not rename Mac');
+    }
+  };
+
+  const handleSavePhoneName = async (e) => {
+    e?.preventDefault();
+    if (!api?.renameDevice || !activeDeviceId) return;
+    const res = await api.renameDevice(activeDeviceId, phoneNameDraft.trim());
+    if (res?.ok) {
+      if (res.devices) setDevices(res.devices);
+      setDeviceStatus((prev) => ({ ...prev, deviceName: res.name }));
+      setPhoneNameDraft(res.name);
+      notify(`Phone renamed to "${res.name}"`);
+    } else {
+      notify(res?.error || 'Could not rename phone');
     }
   };
 
@@ -3234,10 +3266,38 @@ export default function App() {
 
               <div className="card stack-sm">
                 <h3 style={{ fontSize: 15 }}>Connection Details</h3>
-                <div className="kv-row">
+                <div className="kv-row" style={{ gap: 10 }}>
                   <span>Desktop Name</span>
-                  <span className="mono">{pairing?.name || '—'}</span>
+                  <form className="row-sm" style={{ flex: 1, maxWidth: 280 }} onSubmit={handleSaveDesktopName}>
+                    <input
+                      className="input"
+                      style={{ padding: '5px 10px', fontSize: 12.5 }}
+                      placeholder="e.g. Ganesh's Mac"
+                      value={desktopNameDraft}
+                      onChange={(e) => setDesktopNameDraft(e.target.value)}
+                    />
+                    <button className="btn btn-sm btn-primary" type="submit">
+                      Save
+                    </button>
+                  </form>
                 </div>
+                {connected && activeDeviceId && (
+                  <div className="kv-row" style={{ gap: 10 }}>
+                    <span>Active Phone Name</span>
+                    <form className="row-sm" style={{ flex: 1, maxWidth: 280 }} onSubmit={handleSavePhoneName}>
+                      <input
+                        className="input"
+                        style={{ padding: '5px 10px', fontSize: 12.5 }}
+                        placeholder="e.g. Mom's Phone"
+                        value={phoneNameDraft}
+                        onChange={(e) => setPhoneNameDraft(e.target.value)}
+                      />
+                      <button className="btn btn-sm" type="submit">
+                        Rename
+                      </button>
+                    </form>
+                  </div>
+                )}
                 <div className="kv-row">
                   <span>Network / QR IP</span>
                   <div className="row-sm" style={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>

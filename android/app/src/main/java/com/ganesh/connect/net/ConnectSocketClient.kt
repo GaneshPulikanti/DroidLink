@@ -73,6 +73,14 @@ object ConnectSocketClient {
     @Volatile
     private var relayKey: SecretKeySpec? = null
 
+    @Volatile
+    var customDeviceName: String = ""
+
+    private fun displayName(): String =
+        customDeviceName.trim().ifBlank {
+            "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}"
+        }
+
     val deviceId: String by lazy {
         val seed = "${Build.MANUFACTURER}:${Build.MODEL}:${Build.DEVICE}:${Build.FINGERPRINT}"
         MessageDigest.getInstance("SHA-256")
@@ -123,7 +131,7 @@ object ConnectSocketClient {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 val pairPayload = mapOf(
                     "deviceId" to deviceId,
-                    "deviceName" to "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}",
+                    "deviceName" to displayName(),
                     "deviceModel" to Build.MODEL,
                     "androidVersion" to Build.VERSION.RELEASE
                 )
@@ -275,7 +283,7 @@ object ConnectSocketClient {
                 val authPayload = mapOf(
                     "token" to config.token,
                     "deviceId" to deviceId,
-                    "deviceName" to "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}",
+                    "deviceName" to displayName(),
                     "deviceModel" to Build.MODEL,
                     "androidVersion" to Build.VERSION.RELEASE
                 )

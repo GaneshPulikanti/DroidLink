@@ -71,6 +71,7 @@ class ConnectForegroundService : Service() {
             return START_STICKY
         }
         val store = PairingStore(this)
+        ConnectSocketClient.customDeviceName = store.loadDeviceName()
         val config = store.load()
         if (config != null) {
             ConnectSocketClient.connect(config)
@@ -81,6 +82,20 @@ class ConnectForegroundService : Service() {
     private fun handleDesktopCommand(type: String, payload: JsonObject) {
         when (type) {
             "request_sync" -> sendFullSync()
+            "desktop_name" -> {
+                val name = payload.get("name")?.asString?.trim().orEmpty()
+                if (name.isNotBlank()) {
+                    val store = PairingStore(this)
+                    store.load()?.let { store.save(it.copy(name = name)) }
+                    val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+                    nm.notify(101, buildNotification("Connected to $name"))
+                }
+            }
+            "set_device_name" -> {
+                val name = payload.get("name")?.asString?.trim().orEmpty()
+                PairingStore(this).saveDeviceName(name)
+                ConnectSocketClient.customDeviceName = name
+            }
             "send_sms" -> sendSms(
                 requestId = payload.get("requestId")?.asString ?: "",
                 address = payload.get("address")?.asString ?: "",

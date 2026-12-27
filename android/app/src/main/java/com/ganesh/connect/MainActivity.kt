@@ -196,6 +196,11 @@ private fun ConnectFoxApp(
     var port by remember { mutableStateOf(saved?.port?.toString() ?: "8765") }
     var token by remember { mutableStateOf(saved?.token ?: "") }
     var desktopName by remember { mutableStateOf(saved?.name ?: "Mac") }
+    var phoneName by remember { mutableStateOf(store.loadDeviceName()) }
+
+    LaunchedEffect(Unit) {
+        ConnectSocketClient.customDeviceName = phoneName
+    }
 
     var status by remember { mutableStateOf(ConnectSocketClient.statusText) }
     var connected by remember { mutableStateOf(ConnectSocketClient.isConnected) }
@@ -268,6 +273,8 @@ private fun ConnectFoxApp(
                 mirrorActive = ScreenMirrorService.isRunning
                 connected = ConnectSocketClient.isConnected
                 status = ConnectSocketClient.statusText
+                store.load()?.name?.let { desktopName = it }
+                phoneName = store.loadDeviceName()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -954,6 +961,36 @@ private fun ConnectFoxApp(
                             focusedTextColor = FoxInk,
                             unfocusedTextColor = FoxInk
                         )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedTextField(
+                                value = phoneName,
+                                onValueChange = { phoneName = it },
+                                label = { Text("This Phone Name (e.g. Mom's Phone)") },
+                                modifier = Modifier.weight(1f),
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = fieldColors
+                            )
+                            Button(
+                                onClick = {
+                                    store.saveDeviceName(phoneName)
+                                    ConnectSocketClient.customDeviceName = phoneName.trim()
+                                    if (ConnectSocketClient.isConnected) {
+                                        ConnectSocketClient.send("device_status", com.ganesh.connect.service.PhoneDataHelper.getBatteryStatus(context))
+                                    }
+                                    feedback = if (phoneName.isBlank()) "Reset to default model name" else "Saved as ${phoneName.trim()}!"
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = FoxOrange, contentColor = Color.White)
+                            ) {
+                                Text("Save", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
                         OutlinedTextField(
                             value = host,
                             onValueChange = { host = it },
