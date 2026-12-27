@@ -929,9 +929,18 @@ export default function App() {
     if (!activePhoto?.data || !api?.saveFile) return;
     const res = await api.saveFile(activePhoto.name, activePhoto.data);
     if (res?.ok) {
-      notify(`Saved to Downloads/${res.fileName}`);
+      notify(`Saved to Downloads/DroidLink/${res.fileName}`);
+      api?.revealFile?.(res.path);
     } else {
       notify(res?.error || 'Could not save photo');
+    }
+  };
+
+  const handleRevealFile = async (filePath) => {
+    if (api?.revealFile) {
+      await api.revealFile(filePath);
+    } else {
+      await api?.openDownloads?.();
     }
   };
 
@@ -2013,14 +2022,25 @@ export default function App() {
                               {t.name}
                             </span>
                           </div>
-                          <span style={{ fontSize: 11.5, color: t.error ? '#b91c1c' : 'var(--text-muted)', flexShrink: 0 }}>
-                            {t.error
-                              ? `Error: ${t.error}`
-                              : total > 0
-                                ? `${formatBytes(doneBytes)} / ${formatBytes(total)} · ${pct}%`
-                                : t.done
-                                  ? `${formatBytes(doneBytes)} · Done`
-                                  : formatBytes(doneBytes)}
+                          <span style={{ fontSize: 11.5, color: t.error ? '#b91c1c' : 'var(--text-muted)', flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <span>
+                              {t.error
+                                ? `Error: ${t.error}`
+                                : total > 0
+                                  ? `${formatBytes(doneBytes)} / ${formatBytes(total)} · ${pct}%`
+                                  : t.done
+                                    ? `${formatBytes(doneBytes)} · Done`
+                                    : formatBytes(doneBytes)}
+                            </span>
+                            {t.done && !t.error && t.direction === 'to_mac' && (
+                              <button
+                                className="btn btn-sm"
+                                style={{ padding: '2px 8px', fontSize: 11 }}
+                                onClick={() => handleRevealFile(t.savedPath)}
+                              >
+                                Show in Finder
+                              </button>
+                            )}
                           </span>
                         </div>
                         <div className="transfer-track">
@@ -2890,7 +2910,14 @@ export default function App() {
         <PhotoLightbox
           photo={activePhoto}
           connected={connected}
+          transfer={transfers.find(
+            (t) =>
+              t.direction === 'to_mac' &&
+              (t.name === activePhoto.name ||
+                (t.name || '').startsWith(activePhoto.name.replace(/\.[^.]+$/, '') + ' ('))
+          )}
           onStreamOriginal={handleStreamActivePhoto}
+          onRevealFile={handleRevealFile}
           onSave={handleSaveActivePhoto}
           onClose={() => setActivePhoto(null)}
         />

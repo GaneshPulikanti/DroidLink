@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('connectAPI', {
   readClipboard: () => ipcRenderer.invoke('connect:read-clipboard'),
   respondPair: (requestId, allow) => ipcRenderer.invoke('connect:respond-pair', { requestId, allow }),
   saveFile: (name, base64) => ipcRenderer.invoke('connect:save-file', { name, base64 }),
+  revealFile: (filePath) => ipcRenderer.invoke('connect:reveal-file', filePath),
   sendFileDialog: () => ipcRenderer.invoke('connect:send-file-dialog'),
   sendFilePaths: (paths) => ipcRenderer.invoke('connect:send-file-paths', paths),
   openDownloads: () => ipcRenderer.invoke('connect:open-downloads'),

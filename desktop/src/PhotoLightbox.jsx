@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Download, FolderOpen, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { Check, Download, FolderOpen, RefreshCw, X, ZoomIn, ZoomOut } from 'lucide-react';
 
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 5;
@@ -11,7 +11,9 @@ function clamp(v, min, max) {
 export default function PhotoLightbox({
   photo,
   connected,
+  transfer,
   onStreamOriginal,
+  onRevealFile,
   onSave,
   onClose,
 }) {
@@ -208,19 +210,44 @@ export default function PhotoLightbox({
               <ZoomIn size={13} />
             </button>
             <button
-              className="btn btn-sm"
+              className="btn btn-primary btn-sm"
               disabled={!connected}
               onClick={onStreamOriginal}
-              title="Stream full original file straight to ~/Downloads/DroidLink"
+              title="Stream full untouched original file straight to ~/Downloads/DroidLink"
             >
-              <FolderOpen size={13} /> Stream Original
+              {transfer && !transfer.done ? (
+                <>
+                  <RefreshCw size={13} />{' '}
+                  {transfer.total > 0
+                    ? `Saving ${Math.round((transfer.transferred / transfer.total) * 100)}%`
+                    : 'Saving...'}
+                </>
+              ) : transfer?.done && !transfer.error ? (
+                <>
+                  <Check size={13} /> Saved Original
+                </>
+              ) : (
+                <>
+                  <Download size={13} /> Save Full Original
+                </>
+              )}
             </button>
+            {transfer?.done && !transfer.error && (
+              <button
+                className="btn btn-sm"
+                onClick={() => onRevealFile?.(transfer.savedPath)}
+                title="Highlight the saved file in Finder"
+              >
+                <FolderOpen size={13} /> Show in Finder
+              </button>
+            )}
             <button
-              className="btn btn-primary btn-sm"
+              className="btn btn-sm"
               disabled={!photo.data}
               onClick={onSave}
+              title="Save fast HD preview JPEG"
             >
-              <Download size={13} /> {photo.loading ? 'Loading full...' : 'Save to Downloads'}
+              {photo.loading ? 'Loading HD...' : 'Save Preview'}
             </button>
             <button className="btn btn-sm" onClick={onClose}>
               <X size={14} />
@@ -231,12 +258,35 @@ export default function PhotoLightbox({
         <div
           ref={stageRef}
           className={`photo-lightbox-stage ${zoom > 1.01 ? (dragging ? 'zoomed-grabbing' : 'zoomed') : ''}`}
+          style={{ position: 'relative' }}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
           onDoubleClick={handleDoubleClick}
         >
+          {photo.loading && (
+            <div
+              style={{
+                position: 'absolute',
+                top: 12,
+                right: 12,
+                zIndex: 5,
+                background: 'rgba(23, 18, 30, 0.8)',
+                color: '#fff',
+                borderRadius: 999,
+                padding: '5px 11px',
+                fontSize: 11.5,
+                fontWeight: 600,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                backdropFilter: 'blur(6px)',
+              }}
+            >
+              <RefreshCw size={12} /> Loading HD preview...
+            </div>
+          )}
           <img
             src={
               photo.data

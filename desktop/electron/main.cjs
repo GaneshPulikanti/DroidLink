@@ -297,7 +297,8 @@ app.whenReady().then(() => {
       const safeName = path
         .basename(String(name || `droidlink_${Date.now()}.jpg`))
         .replace(/[^a-zA-Z0-9._()\- ]/g, '_');
-      const downloadsDir = app.getPath('downloads');
+      const downloadsDir = path.join(app.getPath('downloads'), 'DroidLink');
+      fs.mkdirSync(downloadsDir, { recursive: true });
       const ext = path.extname(safeName);
       const base = path.basename(safeName, ext);
       let dest = path.join(downloadsDir, safeName);
@@ -308,6 +309,22 @@ app.whenReady().then(() => {
       }
       fs.writeFileSync(dest, Buffer.from(String(base64 || ''), 'base64'));
       return { ok: true, path: dest, fileName: path.basename(dest) };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('connect:reveal-file', (_evt, filePath) => {
+    try {
+      const target = String(filePath || '');
+      if (target && fs.existsSync(target)) {
+        shell.showItemInFolder(target);
+        return { ok: true };
+      }
+      const saveDir = path.join(app.getPath('downloads'), 'DroidLink');
+      fs.mkdirSync(saveDir, { recursive: true });
+      shell.openPath(saveDir);
+      return { ok: true };
     } catch (err) {
       return { ok: false, error: err.message };
     }
