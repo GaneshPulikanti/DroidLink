@@ -13,6 +13,7 @@
     "start": "electron ."
   },
   "dependencies": {
+    "leaflet": "^1.9.4",
     "lucide-react": "^0.544.0",
     "qrcode.react": "^4.2.0",
     "react": "^19.1.1",

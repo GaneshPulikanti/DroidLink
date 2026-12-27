@@ -76,6 +76,8 @@ import com.ganesh.connect.net.ConnectSocketClient
 import com.ganesh.connect.net.DiscoveredMac
 import com.ganesh.connect.net.LanDiscovery
 import com.ganesh.connect.service.ConnectForegroundService
+import com.ganesh.connect.service.DeviceCoords
+import com.ganesh.connect.service.LocationHelper
 import com.ganesh.connect.service.MediaAndFileHelper
 import com.ganesh.connect.service.RemoteControlAccessibilityService
 import com.ganesh.connect.service.ScreenMirrorService
@@ -204,6 +206,9 @@ private fun ConnectFoxApp(
     var notifAccessOk by remember { mutableStateOf(isNotifListenerEnabled(context)) }
     var batteryOk by remember { mutableStateOf(isBatteryUnrestricted(context)) }
     var allFilesOk by remember { mutableStateOf(MediaAndFileHelper.hasAllFilesPermission(context)) }
+    var locationOk by remember { mutableStateOf(LocationHelper.hasForegroundLocation(context)) }
+    var bgLocationOk by remember { mutableStateOf(LocationHelper.hasBackgroundLocation(context)) }
+    var macCoords by remember { mutableStateOf<DeviceCoords?>(LocationHelper.loadLastMacLocation(context)) }
     var touchControlOk by remember { mutableStateOf(RemoteControlAccessibilityService.isEnabled(context)) }
     var mirrorActive by remember { mutableStateOf(ScreenMirrorService.isRunning) }
 
@@ -257,6 +262,8 @@ private fun ConnectFoxApp(
                 notifAccessOk = isNotifListenerEnabled(context)
                 batteryOk = isBatteryUnrestricted(context)
                 allFilesOk = MediaAndFileHelper.hasAllFilesPermission(context)
+                locationOk = LocationHelper.hasForegroundLocation(context)
+                bgLocationOk = LocationHelper.hasBackgroundLocation(context)
                 touchControlOk = RemoteControlAccessibilityService.isEnabled(context)
                 mirrorActive = ScreenMirrorService.isRunning
                 connected = ConnectSocketClient.isConnected
@@ -271,6 +278,12 @@ private fun ConnectFoxApp(
         val listener: (Boolean) -> Unit = { active -> mirrorActive = active }
         ScreenMirrorService.addStateListener(listener)
         onDispose { ScreenMirrorService.removeStateListener(listener) }
+    }
+
+    DisposableEffect(Unit) {
+        val locListener: (DeviceCoords?) -> Unit = { coords -> macCoords = coords }
+        LocationHelper.addMacLocationListener(context, locListener)
+        onDispose { LocationHelper.removeMacLocationListener(locListener) }
     }
 
     DisposableEffect(Unit) {
@@ -300,6 +313,8 @@ private fun ConnectFoxApp(
             add(Manifest.permission.ANSWER_PHONE_CALLS)
             add(Manifest.permission.CAMERA)
             add(Manifest.permission.RECORD_AUDIO)
+            add(Manifest.permission.ACCESS_FINE_LOCATION)
+            add(Manifest.permission.ACCESS_COARSE_LOCATION)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 add(Manifest.permission.POST_NOTIFICATIONS)
                 add(Manifest.permission.READ_MEDIA_IMAGES)
@@ -315,8 +330,17 @@ private fun ConnectFoxApp(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
         corePermsOk = areCorePermissionsGranted(context)
+        locationOk = LocationHelper.hasForegroundLocation(context)
+        bgLocationOk = LocationHelper.hasBackgroundLocation(context)
         val denied = results.count { !it.value }
         feedback = if (denied == 0) "All permissions granted!" else "$denied permission(s) still needed."
+    }
+
+    val bgLocationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        bgLocationOk = granted
+        feedback = if (granted) "Background location enabled!" else "You can enable 'Allow all the time' in App Info → Permissions."
     }
 
     val handlePairingQr: (String) -> Unit = { raw ->
@@ -655,6 +679,28 @@ private fun ConnectFoxApp(
                                 }
                             }
                         )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        ChecklistRow(
+                            label = if (bgLocationOk) "Location Map (All the time)" else "Location Map (Tap to allow)",
+                            checked = locationOk,
+                            onClick = {
+                                if (!locationOk) {
+                                    permLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.ACCESS_FINE_LOCATION,
+                                            Manifest.permission.ACCESS_COARSE_LOCATION
+                                        )
+                                    )
+                                } else if (!bgLocationOk && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                    bgLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                                } else {
+                                    LocationHelper.fetchPhoneLocation(context) { loc ->
+                                        ConnectSocketClient.send("phone_location", loc)
+                                    }
+                                    feedback = "Sent fresh phone location to Mac!"
+                                }
+                            }
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
@@ -755,6 +801,36 @@ private fun ConnectFoxApp(
                                         text = "Send Files",
                                         color = Color(0xFF287347),
                                         fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                            if (macCoords != null) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(38.dp)
+                                        .clip(RoundedCornerShape(13.dp))
+                                        .background(Color(0xFFEDE5FC))
+                                        .border(1.dp, Color(0xFFCBB6F8), RoundedCornerShape(13.dp))
+                                        .clickable {
+                                            val c = macCoords ?: return@clickable
+                                            val geo = Uri.parse("geo:${c.lat},${c.lng}?q=${c.lat},${c.lng}(${Uri.encode(desktopName)})")
+                                            try {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, geo))
+                                            } catch (_: Exception) {
+                                                context.startActivity(
+                                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://www.openstreetmap.org/?mlat=${c.lat}&mlon=${c.lng}#map=16/${c.lat}/${c.lng}"))
+                                                )
+                                            }
+                                        }
+                                ) {
+                                    Text(
+                                        text = "View $desktopName on Map",
+                                        color = NavActiveBg,
+                                        fontSize = 12.5.sp,
                                         fontWeight = FontWeight.Bold
                                     )
                                 }

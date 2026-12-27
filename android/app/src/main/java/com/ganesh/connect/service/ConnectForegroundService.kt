@@ -348,6 +348,23 @@ class ConnectForegroundService : Service() {
                     )
                 }
             }
+            "location_req" -> {
+                LocationHelper.fetchPhoneLocation(this) { locMap ->
+                    ConnectSocketClient.send("phone_location", locMap)
+                }
+            }
+            "mac_location" -> {
+                val lat = if (payload.has("lat")) payload.get("lat").asDouble else return
+                val lng = if (payload.has("lng")) payload.get("lng").asDouble else return
+                val acc = if (payload.has("accuracy")) payload.get("accuracy").asFloat else 0f
+                val prov = payload.get("provider")?.asString ?: "mac"
+                val ts = if (payload.has("timestamp")) payload.get("timestamp").asLong else System.currentTimeMillis()
+                val label = payload.get("label")?.asString ?: "Mac"
+                LocationHelper.saveMacLocation(
+                    this,
+                    DeviceCoords(lat = lat, lng = lng, accuracy = acc, provider = prov, timestamp = ts, label = label)
+                )
+            }
         }
     }
 
@@ -455,6 +472,11 @@ class ConnectForegroundService : Service() {
                 )
             )
             ConnectSocketClient.send("find_phone_state", mapOf("ringing" to FindMyPhoneHelper.isRinging))
+            if (LocationHelper.hasForegroundLocation(this)) {
+                LocationHelper.fetchPhoneLocation(this) { locMap ->
+                    ConnectSocketClient.send("phone_location", locMap)
+                }
+            }
             ConnectNotificationListener.instance?.let { MediaSessionHelper.start(it) }
             MediaSessionHelper.pushState()
             ConnectNotificationListener.instance?.pushActiveNotifications()

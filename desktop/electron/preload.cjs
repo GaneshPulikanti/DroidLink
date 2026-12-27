@@ -12,6 +12,8 @@ contextBridge.exposeInMainWorld('connectAPI', {
   sendFileDialog: () => ipcRenderer.invoke('connect:send-file-dialog'),
   sendFilePaths: (paths) => ipcRenderer.invoke('connect:send-file-paths', paths),
   openDownloads: () => ipcRenderer.invoke('connect:open-downloads'),
+  openExternal: (url) => ipcRenderer.invoke('connect:open-external', url),
+  locateMacIp: () => ipcRenderer.invoke('connect:locate-mac-ip'),
   getPathForFile: (file) => {
     try {
       return webUtils.getPathForFile(file);

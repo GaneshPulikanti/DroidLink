@@ -348,6 +348,40 @@ app.whenReady().then(() => {
     }
   });
 
+  ipcMain.handle('connect:open-external', async (_evt, rawUrl) => {
+    const urlStr = String(rawUrl || '').trim();
+    if (!/^https?:\/\//i.test(urlStr)) {
+      return { ok: false, error: 'Only http/https links are allowed' };
+    }
+    try {
+      await shell.openExternal(urlStr);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('connect:locate-mac-ip', async () => {
+    try {
+      const res = await fetch('https://ipwho.is/');
+      const data = await res.json();
+      if (!data?.success || typeof data.latitude !== 'number' || typeof data.longitude !== 'number') {
+        return { ok: false, error: data?.message || 'Could not resolve IP location' };
+      }
+      return {
+        ok: true,
+        lat: data.latitude,
+        lng: data.longitude,
+        accuracy: 2000,
+        provider: 'ip-approx',
+        city: data.city || '',
+        timestamp: Date.now(),
+      };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
   ipcMain.handle('connect:check-tools', () => {
     const adbPath = findBinary('adb');
     const scrcpyPath = findBinary('scrcpy');

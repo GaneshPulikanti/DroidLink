@@ -17,6 +17,7 @@ import {
   FolderOpen,
   Image as ImageIcon,
   LayoutDashboard,
+  MapPin,
   MessageSquare,
   Mic,
   MicOff,
@@ -46,6 +47,7 @@ import {
 import { QRCodeSVG } from 'qrcode.react';
 import H264ScreenCanvas from './H264ScreenCanvas.jsx';
 import MusicPlayerCard from './MusicPlayerCard.jsx';
+import DeviceMapCard from './DeviceMapCard.jsx';
 
 const DEMO_MESSAGES = [
   {
@@ -178,6 +180,7 @@ const TABS = [
   { id: 'photos', label: 'Photos & Files', icon: ImageIcon },
   { id: 'notifications', label: 'Notifications', icon: Bell },
   { id: 'calls', label: 'Calls & Dialer', icon: Phone },
+  { id: 'map', label: 'Location Map', icon: MapPin },
   { id: 'screen', label: 'Screen Control', icon: MonitorSmartphone },
   { id: 'pair', label: 'Pair Phone', icon: QrCode },
 ];
@@ -246,6 +249,27 @@ export default function App() {
   const [phoneRinging, setPhoneRinging] = useState(false);
   const [clipText, setClipText] = useState('');
   const [pairRequest, setPairRequest] = useState(null); // { requestId, deviceName, remoteIp }
+
+  // Live Both-Device Location Map (saved locally as Last Known Location)
+  const [phoneLocation, setPhoneLocation] = useState(() => {
+    try {
+      const raw = localStorage.getItem('droidlink_phone_loc');
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [macLocation, setMacLocation] = useState(() => {
+    try {
+      const raw = localStorage.getItem('droidlink_mac_loc');
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [phoneLocError, setPhoneLocError] = useState('');
+  const [locLoadingPhone, setLocLoadingPhone] = useState(false);
+  const [locLoadingMac, setLocLoadingMac] = useState(false);
 
   // Remote Photos Gallery & File Transfer (100% screen-OFF)
   const [photos, setPhotos] = useState([]);
@@ -525,6 +549,20 @@ export default function App() {
           break;
         case 'find_phone_state':
           setPhoneRinging(Boolean(payload.ringing));
+          break;
+        case 'phone_location':
+          setLocLoadingPhone(false);
+          if (payload.permissionGranted === false || (payload.error && payload.lat == null)) {
+            setPhoneLocError(payload.error || 'Location unavailable on phone');
+          } else if (typeof payload.lat === 'number' && typeof payload.lng === 'number') {
+            setPhoneLocError('');
+            setPhoneLocation(payload);
+            try {
+              localStorage.setItem('droidlink_phone_loc', JSON.stringify(payload));
+            } catch {
+              // ignore storage quota
+            }
+          }
           break;
         case 'clipboard_data':
           if (typeof payload.text === 'string' && payload.text) {
@@ -1072,6 +1110,89 @@ export default function App() {
       notify(res.error);
     }
   };
+
+  const saveAndShareMacLocation = (coords) => {
+    setMacLocation(coords);
+    try {
+      localStorage.setItem('droidlink_mac_loc', JSON.stringify(coords));
+    } catch {
+      // ignore
+    }
+    if (connected) {
+      api?.sendCommand('mac_location', {
+        ...coords,
+        label: pairing?.name || 'Mac',
+      });
+    }
+  };
+
+  const handleLocatePhone = async () => {
+    if (!connected) {
+      notify('Connect your phone first');
+      return;
+    }
+    setLocLoadingPhone(true);
+    setPhoneLocError('');
+    const res = await api?.sendCommand('location_req', {});
+    if (res && !res.ok) {
+      setLocLoadingPhone(false);
+      notify(res.error);
+    }
+  };
+
+  const handleLocateMac = async () => {
+    setLocLoadingMac(true);
+    const tryIpFallback = async () => {
+      if (api?.locateMacIp) {
+        const res = await api.locateMacIp();
+        if (res?.ok) {
+          saveAndShareMacLocation(res);
+          notify(`Mac located (approx. ${res.city || 'IP'}) — click Pin Mac for exact spot!`);
+          setLocLoadingMac(false);
+          return;
+        }
+      }
+      setLocLoadingMac(false);
+      notify('Could not auto-locate Mac (offline?). Click Pin Mac or Same as Phone.');
+    };
+
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          saveAndShareMacLocation({
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            accuracy: pos.coords.accuracy || 50,
+            provider: 'mac-os',
+            timestamp: pos.timestamp || Date.now(),
+          });
+          setLocLoadingMac(false);
+          notify('Mac location updated & sent to phone!');
+        },
+        () => {
+          tryIpFallback();
+        },
+        { enableHighAccuracy: true, timeout: 5000 }
+      );
+    } else {
+      tryIpFallback();
+    }
+  };
+
+  const handleOpenExternalMap = (lat, lng) => {
+    const url = `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=16/${lat}/${lng}`;
+    if (api?.openExternal) {
+      api.openExternal(url);
+    } else {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+  };
+
+  useEffect(() => {
+    if (tab === 'map' && connected && !phoneLocation && !locLoadingPhone) {
+      handleLocatePhone();
+    }
+  }, [tab, connected]);
 
   const handleSendClipboardToPhone = async (e) => {
     e?.preventDefault();
@@ -2283,6 +2404,30 @@ export default function App() {
                 )}
               </div>
             </div>
+          </div>
+        )}
+
+        {tab === 'map' && (
+          <div className="content scrollable">
+            <DeviceMapCard
+              connected={connected}
+              phoneName={deviceStatus.deviceName}
+              macName={pairing?.name || 'Mac'}
+              phoneLocation={phoneLocation}
+              macLocation={macLocation}
+              phoneLocError={phoneLocError}
+              locLoadingPhone={locLoadingPhone}
+              locLoadingMac={locLoadingMac}
+              phoneRinging={phoneRinging}
+              onLocatePhone={handleLocatePhone}
+              onLocateMac={handleLocateMac}
+              onPinMacCoords={(coords) => {
+                saveAndShareMacLocation(coords);
+                notify('Mac pin saved & sent to phone!');
+              }}
+              onRingPhone={handleToggleFindPhone}
+              onOpenMaps={handleOpenExternalMap}
+            />
           </div>
         )}
 

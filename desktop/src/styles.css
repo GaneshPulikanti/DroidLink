@@ -1663,3 +1663,55 @@ button, input, textarea {
   background: var(--accent-soft);
   color: var(--accent-dark);
 }
+
+/* Live Both-Device Leaflet Map */
+.dl-map-canvas {
+  width: 100%;
+  height: 410px;
+  border-radius: 16px;
+  overflow: hidden;
+  z-index: 1;
+  background: linear-gradient(145deg, #ede3fa 0%, #fce6d3 100%);
+}
+
+.dl-map-canvas.pin-cursor {
+  cursor: crosshair;
+}
+
+.dl-map-icon-wrap {
+  background: transparent;
+  border: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dl-map-pin {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif;
+  font-size: 12px;
+  font-weight: 800;
+  color: #fff;
+  box-shadow: 0 6px 18px rgba(46, 36, 56, 0.28);
+  border: 2px solid #fff;
+  white-space: nowrap;
+}
+
+.dl-map-pin.phone {
+  background: linear-gradient(135deg, #f39957, #dc6826);
+}
+
+.dl-map-pin.mac {
+  background: linear-gradient(135deg, #746689, #4c415e);
+}
+
+.dl-map-pin-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #fff;
+}
