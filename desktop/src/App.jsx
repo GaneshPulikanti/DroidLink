@@ -223,6 +223,7 @@ export default function App() {
   const [messages, setMessages] = useState([]);
   const [contacts, setContacts] = useState([]);
   const [contactSearch, setContactSearch] = useState('');
+  const [selectedContact, setSelectedContact] = useState(null); // { name, number }
   const [selectedAddress, setSelectedAddress] = useState('');
   const [newNumber, setNewNumber] = useState('');
   const [draft, setDraft] = useState('');
@@ -2942,35 +2943,44 @@ export default function App() {
                 {filteredContacts.slice(0, 200).map((c) => {
                   const initial = (c.name || '#').trim().charAt(0).toUpperCase();
                   return (
-                    <div key={`${c.name}-${c.number}`} className="contact-card">
+                    <div
+                      key={`${c.name}-${c.number}`}
+                      className="contact-card"
+                      style={{ cursor: 'pointer' }}
+                      onClick={() => setSelectedContact(c)}
+                    >
                       <div className="row-sm" style={{ minWidth: 0, flex: 1 }}>
                         <span className="contact-avatar">{initial}</span>
-                        <div style={{ minWidth: 0 }}>
-                          <div className="dash-preview" style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--text)' }}>
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div className="contact-name-full">
                             {c.name}
                           </div>
-                          <div className="dash-preview" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                          <div style={{ fontSize: 12, color: 'var(--text-muted)', wordBreak: 'break-all' }}>
                             {c.number}
                           </div>
                         </div>
                       </div>
                       <div className="row-sm" style={{ gap: 6, flexShrink: 0 }}>
                         <button
-                          className="btn btn-sm"
+                          className="contact-icon-btn"
                           title={`Message ${c.name}`}
-                          onClick={() => {
+                          onClick={(e) => {
+                            e.stopPropagation();
                             openContactThread(c.name, c.number);
                             setTab('messages');
                           }}
                         >
-                          <MessageSquare size={12} /> Message
+                          <MessageSquare size={15} />
                         </button>
                         <button
-                          className="btn btn-sm btn-primary"
+                          className="contact-icon-btn primary"
                           title={`Call ${c.name}`}
-                          onClick={() => handlePlaceCall(c.number, c.name)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handlePlaceCall(c.number, c.name);
+                          }}
                         >
-                          <Phone size={12} /> Call
+                          <Phone size={15} />
                         </button>
                       </div>
                     </div>
@@ -3660,6 +3670,85 @@ export default function App() {
           onClose={handleCloseVideo}
         />
       )}
+
+      {selectedContact && (() => {
+        const digits = (selectedContact.number || '').replace(/\D/g, '');
+        const matchKey = digits.length > 10 ? digits.slice(-10) : digits;
+        const smsCount = messages.filter((m) => {
+          const md = (m.address || '').replace(/\D/g, '');
+          return matchKey && md.endsWith(matchKey);
+        }).length;
+        const callCount = calls.filter((c) => {
+          const cd = (c.number || '').replace(/\D/g, '');
+          return matchKey && cd.endsWith(matchKey);
+        }).length;
+        const initial = (selectedContact.name || '#').trim().charAt(0).toUpperCase();
+        return (
+          <div className="modal-backdrop" onClick={() => setSelectedContact(null)}>
+            <div className="modal-card" style={{ width: 'min(400px, 92vw)' }} onClick={(e) => e.stopPropagation()}>
+              <div className="device-row" style={{ alignItems: 'flex-start', gap: 12 }}>
+                <div className="row-sm" style={{ gap: 12, alignItems: 'center' }}>
+                  <span className="contact-avatar" style={{ width: 48, height: 48, fontSize: 19 }}>
+                    {initial}
+                  </span>
+                  <div>
+                    <h3 style={{ fontSize: 16, lineHeight: 1.3 }}>{selectedContact.name}</h3>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                      {callCount} call{callCount === 1 ? '' : 's'} · {smsCount} message{smsCount === 1 ? '' : 's'}
+                    </div>
+                  </div>
+                </div>
+                <button className="btn btn-sm" onClick={() => setSelectedContact(null)} title="Close">
+                  <X size={14} />
+                </button>
+              </div>
+
+              <div className="kv-row" style={{ padding: '10px 12px', borderRadius: 12, background: 'rgba(246, 239, 233, 0.72)' }}>
+                <div>
+                  <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Phone Number</div>
+                  <div className="mono" style={{ fontSize: 14, fontWeight: 700, marginTop: 2 }}>
+                    {selectedContact.number}
+                  </div>
+                </div>
+                <button
+                  className="btn btn-sm"
+                  onClick={() => handleCopy(selectedContact.number)}
+                  title="Copy phone number"
+                >
+                  {copiedOtp === selectedContact.number ? <Check size={13} /> : <Copy size={13} />}
+                  {copiedOtp === selectedContact.number ? 'Copied' : 'Copy'}
+                </button>
+              </div>
+
+              <div className="row-sm">
+                <button
+                  className="btn btn-primary"
+                  style={{ flex: 1 }}
+                  onClick={() => {
+                    const c = selectedContact;
+                    setSelectedContact(null);
+                    handlePlaceCall(c.number, c.name);
+                  }}
+                >
+                  <Phone size={14} /> Call
+                </button>
+                <button
+                  className="btn"
+                  style={{ flex: 1 }}
+                  onClick={() => {
+                    const c = selectedContact;
+                    setSelectedContact(null);
+                    openContactThread(c.name, c.number);
+                    setTab('messages');
+                  }}
+                >
+                  <MessageSquare size={14} /> Message
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {toast && <div className="toast">{toast}</div>}
     </div>
