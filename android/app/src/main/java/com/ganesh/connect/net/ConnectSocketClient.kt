@@ -244,6 +244,195 @@ object ConnectSocketClient {
         })
     }
 
+    const val DEFAULT_PAIR_RELAY_URL = "wss://droidlink-cznf.onrender.com"
+
+    /**
+     * Quick 6-digit Pair Code handshake:
+     * 1) Tries same Wi-Fi LAN directly (<1s, zero internet needed).
+     * 2) Falls back to encrypted temporary room on the DroidLink Relay (works on 5G / any network).
+     */
+    fun claimByPairCode(
+        rawCode: String,
+        preferredRelayUrl: String = "",
+        onApproved: (PairingConfig) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val code = rawCode.filter { it.isDigit() }
+        if (code.length != 6) {
+            onError("Enter the 6-digit code shown on your Mac")
+            return
+        }
+
+        Thread {
+            // 1) Try local Wi-Fi first
+            val macs = try {
+                LanDiscovery.discover(900)
+            } catch (_: Exception) {
+                emptyList()
+            }
+
+            if (macs.isNotEmpty()) {
+                val lanHandled = java.util.concurrent.atomic.AtomicBoolean(false)
+                val latch = java.util.concurrent.CountDownLatch(1)
+                var rejectedMsg: String? = null
+                val mac = macs.first()
+                val req = Request.Builder().url("ws://${mac.host}:${mac.port}").build()
+                val lanWs = client.newWebSocket(req, object : WebSocketListener() {
+                    override fun onOpen(ws: WebSocket, response: Response) {
+                        val payload = mapOf(
+                            "code" to code,
+                            "deviceId" to deviceId,
+                            "deviceName" to displayName(),
+                            "deviceModel" to Build.MODEL,
+                            "androidVersion" to Build.VERSION.RELEASE
+                        )
+                        ws.send(Protocol.envelope("pair_code_claim", payload))
+                    }
+
+                    override fun onMessage(ws: WebSocket, text: String) {
+                        try {
+                            val obj = JsonParser.parseString(text).asJsonObject
+                            val type = obj.get("type")?.asString ?: return
+                            val payload = if (obj.has("payload") && obj.get("payload").isJsonObject) {
+                                obj.getAsJsonObject("payload")
+                            } else {
+                                JsonObject()
+                            }
+                            if (type == "pair_approved" && lanHandled.compareAndSet(false, true)) {
+                                val cfg = parseApprovedConfig(payload, fallbackHost = mac.host, fallbackPort = mac.port, fallbackName = mac.name)
+                                try { ws.close(1000, "Paired") } catch (_: Exception) {}
+                                latch.countDown()
+                                handler.post { onApproved(cfg) }
+                            } else if (type == "pair_rejected" && lanHandled.compareAndSet(false, true)) {
+                                rejectedMsg = payload.get("reason")?.asString ?: "Invalid pair code"
+                                try { ws.close(1000, "Rejected") } catch (_: Exception) {}
+                                latch.countDown()
+                            }
+                        } catch (_: Exception) {
+                        }
+                    }
+
+                    override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+                        latch.countDown()
+                    }
+
+                    override fun onClosed(ws: WebSocket, code: Int, reason: String) {
+                        latch.countDown()
+                    }
+                })
+
+                latch.await(4, java.util.concurrent.TimeUnit.SECONDS)
+                if (lanHandled.get()) {
+                    if (rejectedMsg != null) {
+                        handler.post { onError(rejectedMsg!!) }
+                    }
+                    return@Thread
+                }
+                try { lanWs.cancel() } catch (_: Exception) {}
+            }
+
+            // 2) Fallback to encrypted temporary room on the E2EE Relay (mobile data / diff Wi-Fi)
+            val relayBase = normalizeRelayUrl(preferredRelayUrl.ifBlank { DEFAULT_PAIR_RELAY_URL })
+            if (relayBase.isBlank()) {
+                handler.post { onError("Mac not found on same Wi-Fi") }
+                return@Thread
+            }
+            val roomId = RelayCrypto.derivePairCodeRoomId(code)
+            val key = RelayCrypto.derivePairCodeKey(code)
+            val sep = if (relayBase.contains("?")) "&" else "?"
+            val url = "${relayBase}${sep}room=${URLEncoder.encode(roomId, "UTF-8")}&role=phone&device=${URLEncoder.encode("pc-$deviceId", "UTF-8")}"
+
+            val handled = java.util.concurrent.atomic.AtomicBoolean(false)
+            val relayLatch = java.util.concurrent.CountDownLatch(1)
+            var relayError: String? = null
+            val relayWs = client.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
+                override fun onOpen(ws: WebSocket, response: Response) {
+                    val plain = Protocol.envelope(
+                        "pair_code_claim",
+                        mapOf(
+                            "code" to code,
+                            "deviceId" to deviceId,
+                            "deviceName" to displayName(),
+                            "deviceModel" to Build.MODEL,
+                            "androidVersion" to Build.VERSION.RELEASE
+                        )
+                    )
+                    ws.send(RelayCrypto.encryptJson(key, plain))
+                }
+
+                override fun onMessage(ws: WebSocket, text: String) {
+                    val decrypted = RelayCrypto.decryptJson(key, text) ?: return
+                    try {
+                        val obj = JsonParser.parseString(decrypted).asJsonObject
+                        val type = obj.get("type")?.asString ?: return
+                        val payload = if (obj.has("payload") && obj.get("payload").isJsonObject) {
+                            obj.getAsJsonObject("payload")
+                        } else {
+                            JsonObject()
+                        }
+                        if (type == "pair_approved" && handled.compareAndSet(false, true)) {
+                            val cfg = parseApprovedConfig(payload, fallbackHost = "", fallbackPort = 8765, fallbackName = "Mac Desktop")
+                            try { ws.close(1000, "Paired") } catch (_: Exception) {}
+                            relayLatch.countDown()
+                            handler.post { onApproved(cfg) }
+                        } else if (type == "pair_rejected" && handled.compareAndSet(false, true)) {
+                            relayError = payload.get("reason")?.asString ?: "Invalid or expired pair code"
+                            try { ws.close(1000, "Rejected") } catch (_: Exception) {}
+                            relayLatch.countDown()
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+
+                override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+                    if (handled.compareAndSet(false, true)) {
+                        relayError = "Could not reach DroidLink network — check internet"
+                    }
+                    relayLatch.countDown()
+                }
+            })
+
+            val got = relayLatch.await(12, java.util.concurrent.TimeUnit.SECONDS)
+            try { relayWs.cancel() } catch (_: Exception) {}
+            if (!got && !handled.get()) {
+                handler.post { onError("No Mac answered code $code — check that DroidLink is open on Mac") }
+            } else if (relayError != null) {
+                handler.post { onError(relayError!!) }
+            }
+        }.start()
+    }
+
+    private fun parseApprovedConfig(
+        payload: JsonObject,
+        fallbackHost: String,
+        fallbackPort: Int,
+        fallbackName: String
+    ): PairingConfig {
+        val token = payload.get("token")?.asString.orEmpty()
+        val port = if (payload.has("port")) payload.get("port").asInt else fallbackPort
+        val name = payload.get("name")?.asString ?: fallbackName
+        val host = payload.get("host")?.asString?.takeIf { it.isNotBlank() } ?: fallbackHost
+        val alts = mutableListOf<String>()
+        if (payload.has("altHosts") && payload.get("altHosts").isJsonArray) {
+            for (el in payload.getAsJsonArray("altHosts")) {
+                val s = el.asString.trim()
+                if (s.isNotBlank() && s != host) alts.add(s)
+            }
+        }
+        if (fallbackHost.isNotBlank() && fallbackHost != host && !alts.contains(fallbackHost)) {
+            alts.add(0, fallbackHost)
+        }
+        val relayUrl = payload.get("relayUrl")?.asString.orEmpty().trim()
+        return PairingConfig(
+            host = host,
+            port = port,
+            token = token,
+            name = name,
+            altHosts = alts,
+            relayUrl = relayUrl
+        )
+    }
+
     fun isActiveOrConnecting(): Boolean = isConnected || isConnecting
 
     fun isUsingRelay(): Boolean = usingRelay

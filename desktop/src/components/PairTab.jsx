@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Copy, Download, RefreshCw } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 
@@ -31,10 +31,29 @@ export default function PairTab({
   onSavePhoneName,
   onSaveRelayUrl,
   onRotateToken,
+  onRotatePairCode,
   onCopy,
   onNotify,
 }) {
   const qrBoxRef = useRef(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  const rawCode = String(pairing?.pairCode || '').replace(/\D/g, '');
+  const formattedCode = rawCode.length === 6 ? `${rawCode.slice(0, 3)} ${rawCode.slice(3)}` : '——— ———';
+  const remainingSec = Math.max(0, Math.floor(((pairing?.pairCodeExpiresAt || 0) - nowMs) / 1000));
+  const remMin = Math.floor(remainingSec / 60);
+  const remSec = String(remainingSec % 60).padStart(2, '0');
+
+  useEffect(() => {
+    if (pairing?.pairCodeExpiresAt && remainingSec === 0 && api?.rotatePairCode) {
+      onRotatePairCode?.();
+    }
+  }, [remainingSec, pairing?.pairCodeExpiresAt]);
 
   const handleSaveQrPng = () => {
     const svg = qrBoxRef.current?.querySelector('svg');
@@ -65,24 +84,62 @@ export default function PairTab({
   return (
     <div className="content scrollable">
       <div className="pair-grid">
-        <div className="card stack-sm" style={{ alignItems: 'center' }}>
-          <div className="qr-box" ref={qrBoxRef}>
-            {qrPayload ? (
-              <QRCodeSVG value={qrPayload} size={208} level="M" />
-            ) : (
-              <span style={{ color: '#111', fontSize: 12 }}>Loading QR...</span>
-            )}
+        <div className="stack-sm">
+          <div className="card stack-sm" style={{ alignItems: 'center', textAlign: 'center' }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+              Quick Pair Code
+            </div>
+            <div
+              className="mono"
+              style={{
+                fontSize: 32,
+                fontWeight: 800,
+                letterSpacing: '0.16em',
+                color: 'var(--text)',
+                padding: '6px 14px',
+                borderRadius: 14,
+                background: 'rgba(255, 244, 232, 0.9)',
+                border: '1px solid var(--border)',
+              }}
+            >
+              {formattedCode}
+            </div>
+            <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+              Type on your phone to connect — works on Wi-Fi or mobile data · Refreshes in {remMin}:{remSec}
+            </div>
+            <div className="row-sm">
+              <button
+                className="btn btn-sm btn-primary"
+                onClick={() => rawCode && onCopy(rawCode)}
+                disabled={!rawCode}
+              >
+                <Copy size={12} /> Copy Code
+              </button>
+              <button className="btn btn-sm" onClick={onRotatePairCode}>
+                <RefreshCw size={12} /> New Code
+              </button>
+            </div>
           </div>
-          <p style={{ fontSize: 12, color: 'var(--text-muted)', textAlign: 'center' }}>
-            Scan with the <strong>DroidLink</strong> Android app, or save and send the QR image to upload it.
-          </p>
-          <div className="row-sm">
-            <button className="btn btn-sm btn-primary" onClick={handleSaveQrPng} disabled={!qrPayload}>
-              <Download size={12} /> Save QR PNG
-            </button>
-            <button className="btn btn-sm" onClick={onRotateToken}>
-              <RefreshCw size={12} /> Regenerate QR
-            </button>
+
+          <div className="card stack-sm" style={{ alignItems: 'center' }}>
+            <div className="qr-box" ref={qrBoxRef}>
+              {qrPayload ? (
+                <QRCodeSVG value={qrPayload} size={208} level="M" />
+              ) : (
+                <span style={{ color: '#111', fontSize: 12 }}>Loading QR...</span>
+              )}
+            </div>
+            <p style={{ fontSize: 12, color: 'var(--text-muted)', textAlign: 'center' }}>
+              Or scan with the <strong>DroidLink</strong> Android app, or save the QR image.
+            </p>
+            <div className="row-sm">
+              <button className="btn btn-sm btn-primary" onClick={handleSaveQrPng} disabled={!qrPayload}>
+                <Download size={12} /> Save QR PNG
+              </button>
+              <button className="btn btn-sm" onClick={onRotateToken}>
+                <RefreshCw size={12} /> Regenerate QR
+              </button>
+            </div>
           </div>
         </div>
 

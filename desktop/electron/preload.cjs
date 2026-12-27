@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('connectAPI', {
   setAllowMacFiles: (allowed) => ipcRenderer.invoke('connect:set-allow-mac-files', allowed),
   openPrivacySettings: () => ipcRenderer.invoke('connect:open-privacy-settings'),
   rotateToken: () => ipcRenderer.invoke('connect:rotate-token'),
+  rotatePairCode: () => ipcRenderer.invoke('connect:rotate-pair-code'),
   sendCommand: (type, payload) => ipcRenderer.invoke('connect:send-command', { type, payload }),
   copyText: (text) => ipcRenderer.invoke('connect:copy-text', text),
   readClipboard: () => ipcRenderer.invoke('connect:read-clipboard'),

@@ -9,6 +9,14 @@ function deriveKey(token) {
   return crypto.createHash('sha256').update(`droidlink-e2ee-v1:${token}`).digest();
 }
 
+function derivePairCodeRoomId(code) {
+  return crypto.createHash('sha256').update(`droidlink-paircode-room-v1:${code}`).digest('hex').slice(0, 32);
+}
+
+function derivePairCodeKey(code) {
+  return crypto.createHash('sha256').update(`droidlink-paircode-e2ee-v1:${code}`).digest();
+}
+
 function encryptJson(key, obj) {
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
@@ -201,4 +209,141 @@ class RelayClient {
   }
 }
 
-module.exports = { RelayClient, deriveRoomId, deriveKey };
+/**
+ * Temporary E2EE Relay listener for 6-digit Pair Code pairing.
+ * Uses the exact same stateless relay room protocol (zero server redeploy needed!).
+ */
+class PairCodeRelayListener {
+  constructor({ getRelayUrl, getPairCodeState, getPairingPayload, onClaimed, onInvalidAttempt }) {
+    this.getRelayUrl = getRelayUrl;
+    this.getPairCodeState = getPairCodeState;
+    this.getPairingPayload = getPairingPayload;
+    this.onClaimed = onClaimed;
+    this.onInvalidAttempt = onInvalidAttempt;
+    this.ws = null;
+    this.activeCode = '';
+    this.activeUrl = '';
+    this.timer = null;
+    this.stopped = false;
+  }
+
+  sync() {
+    this.stopped = false;
+    let rawUrl = String(this.getRelayUrl() || '').trim().replace(/\/+$/, '');
+    if (/^https:\/\//i.test(rawUrl)) rawUrl = rawUrl.replace(/^https:\/\//i, 'wss://');
+    else if (/^http:\/\//i.test(rawUrl)) rawUrl = rawUrl.replace(/^http:\/\//i, 'ws://');
+
+    const state = this.getPairCodeState();
+    const code = state?.code || '';
+    if (!rawUrl || !code || Date.now() >= (state?.expiresAt || 0)) {
+      this._close();
+      return;
+    }
+    if (this.ws && this.ws.readyState <= 1 && this.activeCode === code && this.activeUrl === rawUrl) {
+      return;
+    }
+    this._close();
+    this._clearTimer();
+    this.activeCode = code;
+    this.activeUrl = rawUrl;
+
+    const roomId = derivePairCodeRoomId(code);
+    const key = derivePairCodeKey(code);
+    const sep = rawUrl.includes('?') ? '&' : '?';
+    const wsUrl = `${rawUrl}${sep}room=${encodeURIComponent(roomId)}&role=desktop`;
+
+    let socket;
+    try {
+      socket = new WebSocket(wsUrl);
+    } catch {
+      this._scheduleRetry();
+      return;
+    }
+    this.ws = socket;
+
+    socket.on('message', (raw, isBinary) => {
+      if (socket !== this.ws || isBinary) return;
+      try {
+        const wrapper = JSON.parse(raw.toString('utf8'));
+        if (wrapper.relay !== 'data' || !wrapper.payload || !wrapper.deviceId) return;
+        const msg = decryptJson(key, wrapper.payload);
+        if (!msg || msg.type !== 'pair_code_claim') return;
+
+        const cur = this.getPairCodeState();
+        const submitted = String(msg.payload?.code || '').replace(/\D/g, '');
+        if (!cur || Date.now() >= cur.expiresAt || submitted !== cur.code) {
+          const rej = encryptJson(key, {
+            type: 'pair_rejected',
+            timestamp: Date.now(),
+            payload: { reason: 'Pair code expired or invalid' },
+          });
+          socket.send(JSON.stringify({ relay: 'to_phone', deviceId: wrapper.deviceId, payload: rej }));
+          this.onInvalidAttempt?.();
+          return;
+        }
+
+        const okEnv = encryptJson(key, {
+          type: 'pair_approved',
+          timestamp: Date.now(),
+          payload: this.getPairingPayload(),
+        });
+        socket.send(JSON.stringify({ relay: 'to_phone', deviceId: wrapper.deviceId, payload: okEnv }));
+        this.onClaimed?.({ deviceName: msg.payload?.deviceName || 'Android Phone', transport: 'relay' });
+      } catch {
+        // ignore unauthentic packet
+      }
+    });
+
+    socket.on('close', () => {
+      if (socket !== this.ws) return;
+      this.ws = null;
+      this._scheduleRetry();
+    });
+
+    socket.on('error', () => {
+      // close handler retries
+    });
+  }
+
+  _scheduleRetry() {
+    if (this.stopped) return;
+    this._clearTimer();
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.sync();
+    }, 5000);
+    this.timer.unref?.();
+  }
+
+  _clearTimer() {
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+  }
+
+  _close() {
+    if (this.ws) {
+      const old = this.ws;
+      this.ws = null;
+      try { old.close(); } catch {}
+    }
+    this.activeCode = '';
+    this.activeUrl = '';
+  }
+
+  stop() {
+    this.stopped = true;
+    this._clearTimer();
+    this._close();
+  }
+}
+
+module.exports = {
+  RelayClient,
+  PairCodeRelayListener,
+  deriveRoomId,
+  deriveKey,
+  derivePairCodeRoomId,
+  derivePairCodeKey,
+};

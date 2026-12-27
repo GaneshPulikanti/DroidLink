@@ -6,6 +6,12 @@ const { WebSocketServer } = require('ws');
 const DEFAULT_PORT = 8765;
 const DISCOVERY_PORT = 8766;
 const DISCOVERY_PROBE = 'DROIDLINK_DISCOVER_V1';
+const PAIR_CODE_TTL_MS = 10 * 60 * 1000;
+const PAIR_CODE_MAX_ATTEMPTS = 8;
+
+function generatePairCode() {
+  return String(crypto.randomInt(100000, 1000000));
+}
 
 function isPrivateOrTailscaleIp(ip) {
   if (!ip) return false;
@@ -93,6 +99,50 @@ class ConnectWSServer {
     this.pingTimer = null;
     this.pendingPairs = new Map();
     this.desktopId = crypto.createHash('sha256').update(`${desktopName}:${os.hostname()}`).digest('hex').slice(0, 12);
+    this.pairCode = generatePairCode();
+    this.pairCodeExpiresAt = Date.now() + PAIR_CODE_TTL_MS;
+    this.pairCodeAttempts = 0;
+  }
+
+  getPairCodeState() {
+    if (!this.pairCode || Date.now() >= this.pairCodeExpiresAt) {
+      this.pairCode = generatePairCode();
+      this.pairCodeExpiresAt = Date.now() + PAIR_CODE_TTL_MS;
+      this.pairCodeAttempts = 0;
+    }
+    return { code: this.pairCode, expiresAt: this.pairCodeExpiresAt };
+  }
+
+  rotatePairCode() {
+    this.pairCode = generatePairCode();
+    this.pairCodeExpiresAt = Date.now() + PAIR_CODE_TTL_MS;
+    this.pairCodeAttempts = 0;
+    this._emitStatus();
+    return { code: this.pairCode, expiresAt: this.pairCodeExpiresAt, pairing: this.getPairingInfo() };
+  }
+
+  recordPairCodeInvalidAttempt() {
+    this.pairCodeAttempts += 1;
+    if (this.pairCodeAttempts >= PAIR_CODE_MAX_ATTEMPTS) {
+      this.rotatePairCode();
+      return true;
+    }
+    return false;
+  }
+
+  getPairingPayloadForClient() {
+    const pairing = this.getPairingInfo();
+    const altHosts = (pairing.addresses || [])
+      .map((a) => a.address)
+      .filter((addr) => addr && addr !== pairing.host);
+    return {
+      host: pairing.host,
+      altHosts,
+      port: pairing.port,
+      token: pairing.token,
+      name: pairing.name,
+      relayUrl: pairing.relayUrl || '',
+    };
   }
 
   _displayNameFor(deviceId, rawName) {
@@ -201,12 +251,15 @@ class ConnectWSServer {
   getPairingInfo() {
     const addrs = getLocalAddresses();
     const host = addrs[0]?.address || '127.0.0.1';
+    const pc = this.getPairCodeState();
     return {
       host,
       port: this.port,
       token: this.token,
       name: this.desktopName,
       relayUrl: this.relayUrl,
+      pairCode: pc.code,
+      pairCodeExpiresAt: pc.expiresAt,
       addresses: addrs,
     };
   }
@@ -280,6 +333,38 @@ class ConnectWSServer {
         if (!msg || typeof msg.type !== 'string') return;
 
         if (!authenticated) {
+          if (msg.type === 'pair_code_claim' && isPrivateOrTailscaleIp(remoteIp)) {
+            clearTimeout(authTimeout);
+            const submitted = String(msg.payload?.code || '').replace(/\D/g, '');
+            const pc = this.getPairCodeState();
+            if (submitted.length !== 6 || !safeTokenEqual(submitted, pc.code)) {
+              const rotated = this.recordPairCodeInvalidAttempt();
+              this._sendRaw(socket, {
+                type: 'pair_rejected',
+                timestamp: Date.now(),
+                payload: { reason: rotated ? 'Too many tries — generated a new code on Mac' : 'Invalid pair code' },
+              });
+              socket.close(4003, 'Invalid pair code');
+              return;
+            }
+            authenticated = true;
+            const info = {
+              deviceId: msg.payload?.deviceId || '',
+              deviceName: msg.payload?.deviceName || 'Android Phone',
+              deviceModel: msg.payload?.deviceModel || '',
+              androidVersion: msg.payload?.androidVersion || '',
+              remoteIp,
+              connectedAt: Date.now(),
+            };
+            boundDeviceId = this._acceptAuthenticatedSocket(socket, info, true);
+            this.onEvent({
+              type: 'pair_code_used',
+              timestamp: Date.now(),
+              payload: { deviceName: info.deviceName, transport: 'lan' },
+            });
+            return;
+          }
+
           if (msg.type === 'pair_request' && isPrivateOrTailscaleIp(remoteIp)) {
             clearTimeout(authTimeout);
             const requestId = crypto.randomUUID();

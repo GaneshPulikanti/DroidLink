@@ -6,7 +6,7 @@ const path = require('node:path');
 const { spawn, execFile } = require('node:child_process');
 const { ConnectWSServer, DEFAULT_PORT } = require('./wsServer.cjs');
 const { DroidLinkFileServer, FILE_PORT } = require('./fileServer.cjs');
-const { RelayClient } = require('./relayClient.cjs');
+const { RelayClient, PairCodeRelayListener } = require('./relayClient.cjs');
 const { resolveSafeHomePath, listMacFolder, guessMime, createMacImagePreview, getMacBatteryInfo } = require('./macFiles.cjs');
 
 let mainWindow = null;
@@ -15,6 +15,7 @@ let isQuitting = false;
 let wsServer = null;
 let fileServer = null;
 let relayClient = null;
+let pairCodeRelay = null;
 let relayStatus = { connected: false, status: 'Off' };
 let keepAwakeId = null;
 let scrcpyProc = null;
@@ -639,6 +640,7 @@ app.whenReady().then(() => {
     },
     onStatusChange: (status) => {
       updateTrayMenu();
+      pairCodeRelay?.sync();
       emitToRenderer('connect:status', status);
     },
   });
@@ -666,8 +668,25 @@ app.whenReady().then(() => {
       emitToRenderer('connect:relay-status', st);
     },
   });
+  pairCodeRelay = new PairCodeRelayListener({
+    getRelayUrl: () => config.relayUrl,
+    getPairCodeState: () => wsServer.getPairCodeState(),
+    getPairingPayload: () => wsServer.getPairingPayloadForClient(),
+    onClaimed: ({ deviceName, transport }) => {
+      emitToRenderer('connect:event', {
+        type: 'pair_code_used',
+        timestamp: Date.now(),
+        payload: { deviceName, transport },
+      });
+    },
+    onInvalidAttempt: () => {
+      wsServer.recordPairCodeInvalidAttempt();
+      pairCodeRelay?.sync();
+    },
+  });
   if (config.relayUrl) {
     relayClient.start();
+    pairCodeRelay.sync();
   }
 
   installAppMenu();
@@ -788,9 +807,20 @@ app.whenReady().then(() => {
     config.relayUrl = clean;
     saveConfig(config);
     wsServer.setRelayUrl(clean);
-    if (clean) relayClient.reconnect();
-    else relayClient.stop();
+    if (clean) {
+      relayClient.reconnect();
+      pairCodeRelay?.sync();
+    } else {
+      relayClient.stop();
+      pairCodeRelay?.stop();
+    }
     return { ok: true, relayUrl: clean, pairing: wsServer.getPairingInfo() };
+  });
+
+  ipcMain.handle('connect:rotate-pair-code', () => {
+    const res = wsServer.rotatePairCode();
+    pairCodeRelay?.sync();
+    return res.pairing;
   });
 
   ipcMain.handle('connect:rotate-token', () => {
@@ -1178,6 +1208,7 @@ app.on('before-quit', (event) => {
     try { powerSaveBlocker.stop(keepAwakeId); } catch {}
     keepAwakeId = null;
   }
+  if (pairCodeRelay) pairCodeRelay.stop();
   if (relayClient) relayClient.stop();
   if (fileServer) fileServer.stop();
   if (wsServer) wsServer.stop();

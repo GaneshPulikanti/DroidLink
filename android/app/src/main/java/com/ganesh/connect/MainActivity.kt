@@ -44,7 +44,9 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -422,6 +424,9 @@ private fun ConnectFoxApp(
         }
     }
 
+    var pairCodeInput by remember { mutableStateOf("") }
+    var pairingByCode by remember { mutableStateOf(false) }
+
     DisposableEffect(Unit) {
         val listener: (Boolean, String) -> Unit = { isConn, txt ->
             connected = isConn
@@ -760,6 +765,89 @@ private fun ConnectFoxApp(
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold
                         )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Quick 6-digit Pair Code card (works over same Wi-Fi or mobile data)
+                    PastelCard {
+                        Text(
+                            text = "OR ENTER 6-DIGIT CODE",
+                            color = FoxInk,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 0.8.sp
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedTextField(
+                                value = pairCodeInput,
+                                onValueChange = { raw ->
+                                    pairCodeInput = raw.filter { it.isDigit() }.take(6)
+                                },
+                                placeholder = { Text("482917", color = SubtleText) },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = FoxOrange,
+                                    unfocusedBorderColor = HollowLavender,
+                                    focusedContainerColor = Color.White,
+                                    unfocusedContainerColor = Color.White,
+                                    focusedTextColor = FoxInk,
+                                    unfocusedTextColor = FoxInk
+                                ),
+                                modifier = Modifier.weight(1f)
+                            )
+                            Button(
+                                onClick = {
+                                    val code = pairCodeInput.trim()
+                                    if (code.length != 6) {
+                                        feedback = "Enter the 6-digit code shown on your Mac."
+                                        return@Button
+                                    }
+                                    pairingByCode = true
+                                    feedback = "Connecting with code $code..."
+                                    ConnectSocketClient.claimByPairCode(
+                                        rawCode = code,
+                                        preferredRelayUrl = store.load()?.relayUrl.orEmpty(),
+                                        onApproved = { cfg ->
+                                            pairingByCode = false
+                                            pairCodeInput = ""
+                                            host = cfg.host
+                                            port = cfg.port.toString()
+                                            token = cfg.token
+                                            desktopName = cfg.name
+                                            store.save(cfg)
+                                            onStartBridge()
+                                            feedback = "Linked to ${cfg.name}!"
+                                            activeTab = 0
+                                        },
+                                        onError = { err ->
+                                            pairingByCode = false
+                                            feedback = err
+                                        }
+                                    )
+                                },
+                                enabled = !pairingByCode && pairCodeInput.length == 6,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = FoxOrange,
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier.height(52.dp)
+                            ) {
+                                Text(
+                                    text = if (pairingByCode) "..." else "Connect",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp
+                                )
+                            }
+                        }
                     }
 
                     if (feedback.isNotBlank()) {

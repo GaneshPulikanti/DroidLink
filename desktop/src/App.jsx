@@ -542,6 +542,9 @@ export default function App() {
         case 'pair_request':
           setPairRequest(payload);
           break;
+        case 'pair_code_used':
+          notify(`Paired ${payload.deviceName || 'phone'} via Pair Code (${payload.transport === 'relay' ? 'Remote' : 'Wi-Fi'})!`);
+          break;
         default:
           break;
       }
@@ -868,6 +871,13 @@ export default function App() {
     const next = await api.rotateToken();
     setPairing(next);
     notify('Generated new pairing QR code');
+  };
+
+  const handleRotatePairCode = async () => {
+    if (!api?.rotatePairCode) return;
+    const next = await api.rotatePairCode();
+    if (next) setPairing(next);
+    notify('Generated new 6-digit Pair Code');
   };
 
   const handleRespondPair = async (allow) => {
@@ -1955,6 +1965,7 @@ export default function App() {
             onSavePhoneName={handleSavePhoneName}
             onSaveRelayUrl={handleSaveRelayUrl}
             onRotateToken={handleRotateToken}
+            onRotatePairCode={handleRotatePairCode}
             onCopy={handleCopy}
             onNotify={notify}
           />

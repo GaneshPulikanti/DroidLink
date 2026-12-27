@@ -33,6 +33,16 @@ object RelayCrypto {
         return SecretKeySpec(sha256("droidlink-e2ee-v1:$token"), "AES")
     }
 
+    fun derivePairCodeRoomId(code: String): String {
+        return sha256("droidlink-paircode-room-v1:$code")
+            .joinToString("") { "%02x".format(it) }
+            .take(32)
+    }
+
+    fun derivePairCodeKey(code: String): SecretKeySpec {
+        return SecretKeySpec(sha256("droidlink-paircode-e2ee-v1:$code"), "AES")
+    }
+
     fun encryptJson(key: SecretKeySpec, plainJson: String): String {
         val iv = ByteArray(12).also { rng.nextBytes(it) }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
