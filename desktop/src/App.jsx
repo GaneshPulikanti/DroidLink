@@ -48,6 +48,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import H264ScreenCanvas from './H264ScreenCanvas.jsx';
 import MusicPlayerCard from './MusicPlayerCard.jsx';
 import DeviceMapCard from './DeviceMapCard.jsx';
+import PhotoLightbox from './PhotoLightbox.jsx';
 
 const DEMO_MESSAGES = [
   {
@@ -2886,50 +2887,13 @@ export default function App() {
       )}
 
       {activePhoto && (
-        <div className="modal-backdrop" onClick={() => setActivePhoto(null)}>
-          <div className="photo-lightbox" onClick={(e) => e.stopPropagation()}>
-            <div className="device-row" style={{ width: '100%' }}>
-              <div style={{ minWidth: 0 }}>
-                <div style={{ fontWeight: 700, fontSize: 14 }} className="dash-preview">{activePhoto.name}</div>
-                <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                  {activePhoto.width && activePhoto.height ? `${activePhoto.width}×${activePhoto.height} · ` : ''}
-                  {activePhoto.size ? `${Math.max(1, Math.round(activePhoto.size / 1024))} KB` : 'Photo'}
-                </div>
-              </div>
-              <div className="row-sm">
-                <button
-                  className="btn btn-sm"
-                  disabled={!connected}
-                  onClick={handleStreamActivePhoto}
-                  title="Stream full original file straight to ~/Downloads/DroidLink"
-                >
-                  <FolderOpen size={13} /> Stream Original
-                </button>
-                <button
-                  className="btn btn-primary btn-sm"
-                  disabled={!activePhoto.data}
-                  onClick={handleSaveActivePhoto}
-                >
-                  <Download size={13} /> {activePhoto.loading ? 'Loading full...' : 'Save to Downloads'}
-                </button>
-                <button className="btn btn-sm" onClick={() => setActivePhoto(null)}>
-                  <X size={14} />
-                </button>
-              </div>
-            </div>
-            <div className="photo-lightbox-stage">
-              <img
-                src={
-                  activePhoto.data
-                    ? `data:${activePhoto.mimeType || 'image/jpeg'};base64,${activePhoto.data}`
-                    : `data:image/jpeg;base64,${activePhoto.thumb}`
-                }
-                alt={activePhoto.name}
-                className="photo-lightbox-img"
-              />
-            </div>
-          </div>
-        </div>
+        <PhotoLightbox
+          photo={activePhoto}
+          connected={connected}
+          onStreamOriginal={handleStreamActivePhoto}
+          onSave={handleSaveActivePhoto}
+          onClose={() => setActivePhoto(null)}
+        />
       )}
 
       {toast && <div className="toast">{toast}</div>}

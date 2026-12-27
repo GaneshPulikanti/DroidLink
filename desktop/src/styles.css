@@ -1468,6 +1468,17 @@ button, input, textarea {
   justify-content: center;
   max-height: calc(90vh - 96px);
   min-height: 260px;
+  user-select: none;
+  touch-action: none;
+  cursor: zoom-in;
+}
+
+.photo-lightbox-stage.zoomed {
+  cursor: grab;
+}
+
+.photo-lightbox-stage.zoomed-grabbing {
+  cursor: grabbing;
 }
 
 .photo-lightbox-img {
@@ -1475,6 +1486,8 @@ button, input, textarea {
   max-height: calc(90vh - 96px);
   object-fit: contain;
   display: block;
+  transform-origin: center center;
+  will-change: transform;
 }
 
 /* Drag-and-drop & Live High-Speed Transfers */
