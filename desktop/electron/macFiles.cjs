@@ -58,7 +58,8 @@ function resolveSafeHomePath(relativePath = '') {
 }
 
 function getShortcuts() {
-  return ['Desktop', 'Documents', 'Downloads', 'Pictures'].filter((name) => {
+  return ['Home', 'Desktop', 'Documents', 'Downloads', 'Pictures', 'Movies', 'Music'].filter((name) => {
+    if (name === 'Home') return true;
     try {
       const p = path.join(HOME_DIR, name);
       return fs.existsSync(p) && fs.statSync(p).isDirectory();
@@ -99,6 +100,9 @@ function listMacFolder(relativePath = '') {
   try {
     rawNames = fs.readdirSync(target).filter((n) => !n.startsWith('.') && n !== 'Library');
   } catch (err) {
+    const friendly = err.code === 'EPERM' || err.code === 'EACCES'
+      ? `macOS blocked access to "${rel || 'folder'}". Allow it in System Settings → Privacy & Security → Files and Folders (enable Terminal / DroidLink).`
+      : err.message;
     return {
       allowed: true,
       path: rel,
@@ -106,7 +110,7 @@ function listMacFolder(relativePath = '') {
       hasParent: Boolean(rel),
       shortcuts: getShortcuts(),
       entries: [],
-      error: err.message,
+      error: friendly,
     };
   }
 
@@ -140,7 +144,7 @@ function listMacFolder(relativePath = '') {
     parentPath: parentRel,
     hasParent: Boolean(rel),
     shortcuts: getShortcuts(),
-    entries: items.slice(0, 200),
+    entries: items.slice(0, 500),
   };
 }
 

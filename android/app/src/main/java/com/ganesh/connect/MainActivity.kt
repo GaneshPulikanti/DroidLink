@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -959,30 +960,34 @@ private fun ConnectFoxApp(
                         modifier = Modifier.padding(top = 2.dp, bottom = 10.dp)
                     )
 
-                    // Quick shortcut chips: Desktop / Documents / Downloads / Pictures
+                    // Quick shortcut chips: Home / Desktop / Documents / Downloads / Pictures / Movies / Music
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(bottom = 10.dp)
                     ) {
-                        macShortcuts.take(4).forEach { folder ->
-                            val isSel = macPath == folder || macPath.startsWith("$folder/")
+                        macShortcuts.forEach { folder ->
+                            val targetPath = if (folder == "Home") "" else folder
+                            val isSel = if (folder == "Home") macPath.isBlank() else (macPath == folder || macPath.startsWith("$folder/"))
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .weight(1f)
                                     .height(34.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(if (isSel) FoxOrange else PastelCream)
                                     .clickable(enabled = connected) {
                                         macFilesLoading = true
                                         macFilesError = ""
-                                        ConnectSocketClient.send("mac_files_list_req", mapOf("path" to folder))
+                                        ConnectSocketClient.send("mac_files_list_req", mapOf("path" to targetPath))
                                     }
+                                    .padding(horizontal = 14.dp)
                             ) {
                                 Text(
-                                    text = folder.take(9),
+                                    text = folder,
                                     color = if (isSel) Color.White else FoxInk,
-                                    fontSize = 11.5.sp,
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                             }

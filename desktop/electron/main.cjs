@@ -444,6 +444,13 @@ app.whenReady().then(() => {
     return { ok: true, allowRemoteFiles: config.allowRemoteFiles };
   });
 
+  ipcMain.handle('connect:open-privacy-settings', async () => {
+    if (process.platform === 'darwin') {
+      await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders');
+    }
+    return { ok: true };
+  });
+
   ipcMain.handle('connect:select-device', (_evt, deviceId) => {
     return wsServer.selectDevice(String(deviceId || ''));
   });

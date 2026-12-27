@@ -3391,6 +3391,13 @@ export default function App() {
                     />
                     <span>Keep Mac awake while DroidLink is open</span>
                   </label>
+                  <button
+                    className="btn btn-sm"
+                    onClick={() => api?.openPrivacySettings?.()}
+                    title="Enable Desktop / Documents access for Terminal or DroidLink"
+                  >
+                    Open macOS Folder Permissions
+                  </button>
                 </div>
                 <div className="note-box">
                   <strong>Oppo F19 Pro (ColorOS) Setup:</strong> After installing the companion APK, set Battery →{' '}

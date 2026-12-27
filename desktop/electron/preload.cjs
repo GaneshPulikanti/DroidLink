@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('connectAPI', {
   setRelayUrl: (url) => ipcRenderer.invoke('connect:set-relay-url', url),
   setKeepAwake: (enabled) => ipcRenderer.invoke('connect:set-keep-awake', enabled),
   setAllowMacFiles: (allowed) => ipcRenderer.invoke('connect:set-allow-mac-files', allowed),
+  openPrivacySettings: () => ipcRenderer.invoke('connect:open-privacy-settings'),
   rotateToken: () => ipcRenderer.invoke('connect:rotate-token'),
   sendCommand: (type, payload) => ipcRenderer.invoke('connect:send-command', { type, payload }),
   copyText: (text) => ipcRenderer.invoke('connect:copy-text', text),
