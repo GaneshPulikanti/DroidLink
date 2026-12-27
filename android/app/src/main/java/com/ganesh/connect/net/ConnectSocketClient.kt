@@ -105,7 +105,22 @@ object ConnectSocketClient {
 
     private val statusListeners = CopyOnWriteArraySet<(connected: Boolean, text: String) -> Unit>()
     private val desktopNameListeners = CopyOnWriteArraySet<(String) -> Unit>()
+    private val macEventListeners = CopyOnWriteArraySet<(type: String, payload: JsonObject) -> Unit>()
     var onCommand: ((type: String, payload: JsonObject) -> Unit)? = null
+
+    fun addMacEventListener(listener: (type: String, payload: JsonObject) -> Unit) {
+        macEventListeners.add(listener)
+    }
+
+    fun removeMacEventListener(listener: (type: String, payload: JsonObject) -> Unit) {
+        macEventListeners.remove(listener)
+    }
+
+    fun emitMacEvent(type: String, payload: JsonObject) {
+        handler.post {
+            macEventListeners.forEach { it(type, payload) }
+        }
+    }
 
     fun addDesktopNameListener(listener: (String) -> Unit) {
         desktopNameListeners.add(listener)

@@ -205,6 +205,8 @@ export default function App() {
   const [activeDeviceId, setActiveDeviceId] = useState('');
   const [relayUrlDraft, setRelayUrlDraft] = useState('');
   const [relayStatus, setRelayStatus] = useState({ connected: false, status: 'Off' });
+  const [keepAwake, setKeepAwake] = useState(false);
+  const [allowRemoteFiles, setAllowRemoteFiles] = useState(true);
   const [desktopNameDraft, setDesktopNameDraft] = useState('');
   const [phoneNameDraft, setPhoneNameDraft] = useState('');
   const [pairing, setPairing] = useState(null);
@@ -379,6 +381,8 @@ export default function App() {
       setPhoneNameDraft(s.clientInfo?.deviceName || '');
       setRelayUrlDraft(s.pairing?.relayUrl || '');
       if (s.relayStatus) setRelayStatus(s.relayStatus);
+      setKeepAwake(Boolean(s.keepAwake));
+      setAllowRemoteFiles(s.allowRemoteFiles !== false);
       setScrcpyRunning(Boolean(s.scrcpyRunning));
       if (s.connected) {
         if (s.clientInfo?.deviceName) {
@@ -3358,6 +3362,35 @@ export default function App() {
                   <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.4 }}>
                     Deploy <code>relay/</code> once on Fly.io / Render / Railway (free) so <strong>all phones work on Jio/Airtel 5G or any Wi-Fi with zero extra apps</strong>. Same Wi-Fi still connects directly offline!
                   </div>
+                </div>
+                <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, marginTop: 4 }} className="stack-sm">
+                  <div style={{ fontSize: 12.5, fontWeight: 700 }}>Away Mode (Access Mac from Phone)</div>
+                  <label className="row-sm" style={{ fontSize: 12.5, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={allowRemoteFiles}
+                      onChange={async (e) => {
+                        const next = e.target.checked;
+                        setAllowRemoteFiles(next);
+                        await api?.setAllowMacFiles?.(next);
+                        notify(next ? 'Phones can browse Mac home folders' : 'Remote Mac file browsing turned OFF');
+                      }}
+                    />
+                    <span>Allow phone to browse Desktop, Documents &amp; Downloads</span>
+                  </label>
+                  <label className="row-sm" style={{ fontSize: 12.5, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={keepAwake}
+                      onChange={async (e) => {
+                        const next = e.target.checked;
+                        setKeepAwake(next);
+                        await api?.setKeepAwake?.(next);
+                        notify(next ? 'Mac will stay awake while you are away' : 'Normal Mac sleep restored');
+                      }}
+                    />
+                    <span>Keep Mac awake while DroidLink is open</span>
+                  </label>
                 </div>
                 <div className="note-box">
                   <strong>Oppo F19 Pro (ColorOS) Setup:</strong> After installing the companion APK, set Battery →{' '}

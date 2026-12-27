@@ -7,6 +7,8 @@ contextBridge.exposeInMainWorld('connectAPI', {
   setDesktopName: (name) => ipcRenderer.invoke('connect:set-desktop-name', name),
   renameDevice: (deviceId, name) => ipcRenderer.invoke('connect:rename-device', { deviceId, name }),
   setRelayUrl: (url) => ipcRenderer.invoke('connect:set-relay-url', url),
+  setKeepAwake: (enabled) => ipcRenderer.invoke('connect:set-keep-awake', enabled),
+  setAllowMacFiles: (allowed) => ipcRenderer.invoke('connect:set-allow-mac-files', allowed),
   rotateToken: () => ipcRenderer.invoke('connect:rotate-token'),
   sendCommand: (type, payload) => ipcRenderer.invoke('connect:send-command', { type, payload }),
   copyText: (text) => ipcRenderer.invoke('connect:copy-text', text),

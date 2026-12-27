@@ -204,8 +204,18 @@ private fun ConnectFoxApp(
 
     var status by remember { mutableStateOf(ConnectSocketClient.statusText) }
     var connected by remember { mutableStateOf(ConnectSocketClient.isConnected) }
-    var activeTab by remember { mutableIntStateOf(0) } // 0 = Home (Fox + Scan), 1 = Setup, 2 = Manual
+    var activeTab by remember { mutableIntStateOf(0) } // 0 = Home, 1 = Mac Files, 2 = Setup, 3 = Link
     var feedback by remember { mutableStateOf("") }
+
+    // Remote Mac Files Browser state (works over Wi-Fi LAN & E2EE Render Relay on 5G!)
+    var macPath by remember { mutableStateOf("") }
+    var macParentPath by remember { mutableStateOf("") }
+    var macShortcuts by remember { mutableStateOf(listOf("Desktop", "Documents", "Downloads", "Pictures")) }
+    var macFileList by remember { mutableStateOf<List<MacEntry>>(emptyList()) }
+    var macFilesLoading by remember { mutableStateOf(false) }
+    var macFilesError by remember { mutableStateOf("") }
+    var macBatteryText by remember { mutableStateOf("") }
+    var macDownloadText by remember { mutableStateOf("") }
 
     var corePermsOk by remember { mutableStateOf(areCorePermissionsGranted(context)) }
     var notifAccessOk by remember { mutableStateOf(isNotifListenerEnabled(context)) }
@@ -291,6 +301,75 @@ private fun ConnectFoxApp(
         val locListener: (DeviceCoords?) -> Unit = { coords -> macCoords = coords }
         LocationHelper.addMacLocationListener(context, locListener)
         onDispose { LocationHelper.removeMacLocationListener(locListener) }
+    }
+
+    DisposableEffect(Unit) {
+        val macListener: (String, com.google.gson.JsonObject) -> Unit = { type, p ->
+            when (type) {
+                "mac_files_list" -> {
+                    macFilesLoading = false
+                    macPath = p.get("path")?.asString.orEmpty()
+                    macParentPath = p.get("parentPath")?.asString.orEmpty()
+                    macFilesError = p.get("error")?.asString.orEmpty()
+                    if (p.has("shortcuts") && p.get("shortcuts").isJsonArray) {
+                        macShortcuts = p.getAsJsonArray("shortcuts").map { it.asString }
+                    }
+                    macFileList = if (p.has("entries") && p.get("entries").isJsonArray) {
+                        p.getAsJsonArray("entries").map { el ->
+                            val o = el.asJsonObject
+                            MacEntry(
+                                name = o.get("name")?.asString.orEmpty(),
+                                path = o.get("path")?.asString.orEmpty(),
+                                isDir = o.get("isDir")?.asBoolean ?: false,
+                                size = if (o.has("size")) o.get("size").asLong else 0L
+                            )
+                        }
+                    } else emptyList()
+                }
+                "mac_status" -> {
+                    val b = if (p.has("batteryLevel")) p.get("batteryLevel").asInt else -1
+                    val ch = p.get("charging")?.asBoolean ?: false
+                    val awake = p.get("awake")?.asBoolean ?: false
+                    macBatteryText = buildString {
+                        if (b >= 0) append("$b%${if (ch) " ⚡" else ""}")
+                        if (awake) {
+                            if (isNotEmpty()) append(" · ")
+                            append("Awake Mode ON")
+                        }
+                    }
+                }
+                "mac_clipboard" -> {
+                    val txt = p.get("text")?.asString.orEmpty()
+                    macDownloadText = if (txt.isNotBlank()) "Copied Mac clipboard to phone!" else "Mac clipboard is empty."
+                }
+                "mac_file_error" -> {
+                    macDownloadText = p.get("error")?.asString ?: "Could not download file"
+                }
+                "mac_file_progress" -> {
+                    val name = p.get("name")?.asString.orEmpty()
+                    val rec = if (p.has("received")) p.get("received").asLong else 0L
+                    val tot = if (p.has("total")) p.get("total").asLong else 0L
+                    val done = p.get("done")?.asBoolean ?: false
+                    val err = p.get("error")?.asString
+                    macDownloadText = when {
+                        !err.isNullOrBlank() -> "Failed: $err"
+                        done -> "Saved $name to Downloads/DroidLink!"
+                        tot > 0 -> "Downloading $name (${(rec * 100 / tot).coerceIn(0, 99)}%)..."
+                        else -> "Downloading $name..."
+                    }
+                }
+            }
+        }
+        ConnectSocketClient.addMacEventListener(macListener)
+        onDispose { ConnectSocketClient.removeMacEventListener(macListener) }
+    }
+
+    LaunchedEffect(activeTab, connected) {
+        if (activeTab == 1 && connected) {
+            macFilesLoading = true
+            ConnectSocketClient.send("mac_files_list_req", mapOf("path" to macPath))
+            ConnectSocketClient.send("mac_status_req", emptyMap<String, Any>())
+        }
     }
 
     DisposableEffect(Unit) {
@@ -862,6 +941,161 @@ private fun ConnectFoxApp(
                         }
                     }
                 } else if (activeTab == 1) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "$desktopName Files",
+                        color = FoxInk,
+                        fontSize = 23.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Text(
+                        text = if (connected) {
+                            macBatteryText.ifBlank { "Works over Wi-Fi & 5G E2EE Relay" }
+                        } else {
+                            "Connect to your Mac first"
+                        },
+                        color = SubtleText,
+                        fontSize = 12.5.sp,
+                        modifier = Modifier.padding(top = 2.dp, bottom = 10.dp)
+                    )
+
+                    // Quick shortcut chips: Desktop / Documents / Downloads / Pictures
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                    ) {
+                        macShortcuts.take(4).forEach { folder ->
+                            val isSel = macPath == folder || macPath.startsWith("$folder/")
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(34.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (isSel) FoxOrange else PastelCream)
+                                    .clickable(enabled = connected) {
+                                        macFilesLoading = true
+                                        macFilesError = ""
+                                        ConnectSocketClient.send("mac_files_list_req", mapOf("path" to folder))
+                                    }
+                            ) {
+                                Text(
+                                    text = folder.take(9),
+                                    color = if (isSel) Color.White else FoxInk,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                macFilesLoading = true
+                                ConnectSocketClient.send("mac_files_list_req", mapOf("path" to macParentPath))
+                            },
+                            enabled = connected && macPath.isNotBlank(),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f).height(38.dp)
+                        ) {
+                            Text("↑ Up", color = FoxInk, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                ConnectSocketClient.send("mac_clipboard_req", emptyMap<String, Any>())
+                            },
+                            enabled = connected,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f).height(38.dp)
+                        ) {
+                            Text("Pull Clip", color = FoxInk, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                macFilesLoading = true
+                                ConnectSocketClient.send("mac_files_list_req", mapOf("path" to macPath))
+                            },
+                            enabled = connected,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f).height(38.dp)
+                        ) {
+                            Text("Refresh", color = FoxInk, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    if (macDownloadText.isNotBlank()) {
+                        PastelCard {
+                            Text(macDownloadText, color = FoxInk, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                    }
+
+                    PastelCard {
+                        Text(
+                            text = if (macPath.isBlank()) "/Home" else "/$macPath",
+                            color = SubtleText,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(bottom = 8.dp)
+                        )
+                        if (macFilesError.isNotBlank()) {
+                            Text(macFilesError, color = Color(0xFFB91C1C), fontSize = 12.5.sp)
+                        } else if (!connected) {
+                            Text("Pair & connect to browse your Mac's Desktop, Documents, and Downloads.", color = SubtleText, fontSize = 13.sp)
+                        } else if (macFilesLoading) {
+                            Text("Loading folders from $desktopName...", color = SubtleText, fontSize = 13.sp)
+                        } else if (macFileList.isEmpty()) {
+                            Text("Folder is empty.", color = SubtleText, fontSize = 13.sp)
+                        } else {
+                            macFileList.forEach { item ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            if (item.isDir) {
+                                                macFilesLoading = true
+                                                macFilesError = ""
+                                                ConnectSocketClient.send("mac_files_list_req", mapOf("path" to item.path))
+                                            } else {
+                                                macDownloadText = "Requesting ${item.name}..."
+                                                ConnectSocketClient.send("mac_file_get_req", mapOf("path" to item.path))
+                                            }
+                                        }
+                                        .padding(vertical = 8.dp, horizontal = 4.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(if (item.isDir) "📁" else "📄", fontSize = 18.sp)
+                                        Column {
+                                            Text(item.name, color = FoxInk, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                                            Text(
+                                                text = if (item.isDir) "Folder" else formatMacBytes(item.size),
+                                                color = SubtleText,
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = if (item.isDir) "Open" else "Save",
+                                        color = FoxOrange,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else if (activeTab == 2) {
                     Spacer(modifier = Modifier.height(18.dp))
                     Text(
                         text = "Phone Permissions",
@@ -1075,7 +1309,7 @@ private fun ConnectFoxApp(
                         RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
                     )
                     .navigationBarsPadding()
-                    .padding(horizontal = 34.dp, vertical = 14.dp)
+                    .padding(horizontal = 20.dp, vertical = 14.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1089,16 +1323,22 @@ private fun ConnectFoxApp(
                         onClick = { activeTab = 0 }
                     )
                     BottomTabItem(
-                        label = "Setup",
-                        glyph = "✓",
+                        label = "Mac",
+                        glyph = "⌘",
                         active = activeTab == 1,
                         onClick = { activeTab = 1 }
                     )
                     BottomTabItem(
-                        label = "Link",
-                        glyph = "⇄",
+                        label = "Setup",
+                        glyph = "✓",
                         active = activeTab == 2,
                         onClick = { activeTab = 2 }
+                    )
+                    BottomTabItem(
+                        label = "Link",
+                        glyph = "⇄",
+                        active = activeTab == 3,
+                        onClick = { activeTab = 3 }
                     )
                 }
             }
@@ -1207,4 +1447,18 @@ private fun BottomTabItem(
             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
         )
     }
+}
+
+private data class MacEntry(
+    val name: String,
+    val path: String,
+    val isDir: Boolean,
+    val size: Long
+)
+
+private fun formatMacBytes(bytes: Long): String = when {
+    bytes >= 1024L * 1024L * 1024L -> String.format("%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0))
+    bytes >= 1024L * 1024L -> String.format("%.1f MB", bytes / (1024.0 * 1024.0))
+    bytes >= 1024L -> "${bytes / 1024L} KB"
+    else -> "$bytes B"
 }

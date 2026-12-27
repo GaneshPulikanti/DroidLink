@@ -95,6 +95,42 @@ class ConnectForegroundService : Service() {
                 PairingStore(this).saveDeviceName(name)
                 ConnectSocketClient.customDeviceName = name
             }
+            "mac_files_list", "mac_status", "mac_file_error" -> {
+                ConnectSocketClient.emitMacEvent(type, payload)
+            }
+            "mac_clipboard" -> {
+                val text = payload.get("text")?.asString.orEmpty()
+                handler.post {
+                    if (text.isNotEmpty()) {
+                        try {
+                            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("Mac Clipboard", text))
+                        } catch (_: Exception) {}
+                    }
+                    ConnectSocketClient.emitMacEvent(type, payload)
+                }
+            }
+            "mac_file_chunk" -> {
+                val transferId = payload.get("transferId")?.asString ?: return
+                val name = payload.get("name")?.asString ?: "mac_file"
+                val mime = payload.get("mimeType")?.asString ?: "application/octet-stream"
+                val size = if (payload.has("size")) payload.get("size").asLong else 0L
+                val index = if (payload.has("index")) payload.get("index").asInt else 0
+                val data = payload.get("data")?.asString.orEmpty()
+                val done = payload.get("done")?.asBoolean ?: false
+                transferPool.submit {
+                    MacFileReceiver.handleChunk(this, transferId, name, mime, size, index, data, done) { fName, rec, tot, isDone, err ->
+                        val obj = JsonObject().apply {
+                            addProperty("name", fName)
+                            addProperty("received", rec)
+                            addProperty("total", tot)
+                            addProperty("done", isDone)
+                            if (err != null) addProperty("error", err)
+                        }
+                        ConnectSocketClient.emitMacEvent("mac_file_progress", obj)
+                    }
+                }
+            }
             "send_sms" -> sendSms(
                 requestId = payload.get("requestId")?.asString ?: "",
                 address = payload.get("address")?.asString ?: "",

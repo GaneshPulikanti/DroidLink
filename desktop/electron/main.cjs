@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, dialog, ipcMain, Notification, clipboard, shell } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, Notification, clipboard, shell, powerSaveBlocker } = require('electron');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -7,12 +7,14 @@ const { spawn, execFile } = require('node:child_process');
 const { ConnectWSServer, DEFAULT_PORT } = require('./wsServer.cjs');
 const { DroidLinkFileServer, FILE_PORT } = require('./fileServer.cjs');
 const { RelayClient } = require('./relayClient.cjs');
+const { resolveSafeHomePath, listMacFolder, guessMime, getMacBatteryInfo } = require('./macFiles.cjs');
 
 let mainWindow = null;
 let wsServer = null;
 let fileServer = null;
 let relayClient = null;
 let relayStatus = { connected: false, status: 'Off' };
+let keepAwakeId = null;
 let scrcpyProc = null;
 let lastRingingAlertAt = 0;
 
@@ -30,6 +32,7 @@ function loadOrCreateConfig() {
         desktopName: raw.desktopName || os.hostname().replace(/\.local$/, ''),
         port: Number(raw.port) || DEFAULT_PORT,
         relayUrl: typeof raw.relayUrl === 'string' ? raw.relayUrl.trim() : '',
+        allowRemoteFiles: raw.allowRemoteFiles !== false,
         deviceNames: raw.deviceNames && typeof raw.deviceNames === 'object' ? raw.deviceNames : {},
       };
     }
@@ -42,6 +45,7 @@ function loadOrCreateConfig() {
     desktopName: os.hostname().replace(/\.local$/, ''),
     port: DEFAULT_PORT,
     relayUrl: '',
+    allowRemoteFiles: true,
     deviceNames: {},
   };
   saveConfig(config);
@@ -172,6 +176,132 @@ app.whenReady().then(() => {
       emitToRenderer('connect:video', buf);
     },
     onEvent: (event) => {
+      // Handle remote Mac-access requests directly in Electron main process (works over LAN & E2EE Relay!)
+      if (event.type === 'mac_files_list_req') {
+        const targetId = event.deviceId;
+        if (!config.allowRemoteFiles) {
+          wsServer.send(
+            'mac_files_list',
+            { allowed: false, entries: [], path: '', shortcuts: [], error: 'Remote Mac file access is turned OFF on your Mac.' },
+            targetId
+          );
+          return;
+        }
+        const listing = listMacFolder(event.payload?.path || '');
+        wsServer.send('mac_files_list', listing, targetId);
+        return;
+      }
+
+      if (event.type === 'mac_clipboard_req') {
+        const targetId = event.deviceId;
+        wsServer.send('mac_clipboard', { text: clipboard.readText() || '' }, targetId);
+        return;
+      }
+
+      if (event.type === 'mac_status_req') {
+        const targetId = event.deviceId;
+        getMacBatteryInfo().then((batt) => {
+          wsServer.send('mac_status', {
+            name: config.desktopName,
+            awake: keepAwakeId !== null,
+            allowRemoteFiles: config.allowRemoteFiles,
+            ...batt,
+          }, targetId);
+        });
+        return;
+      }
+
+      if (event.type === 'mac_file_get_req') {
+        const targetId = event.deviceId;
+        if (!config.allowRemoteFiles) {
+          wsServer.send('mac_file_error', { error: 'Remote Mac file access is turned OFF on your Mac.' }, targetId);
+          return;
+        }
+        const fullPath = resolveSafeHomePath(event.payload?.path || '');
+        if (!fullPath || !fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
+          wsServer.send('mac_file_error', { error: 'File not found or inaccessible' }, targetId);
+          return;
+        }
+        const entry = wsServer.clients.get(targetId);
+        if (entry?.transport === 'lan') {
+          try {
+            const offer = fileServer.registerOffer(fullPath);
+            emitToRenderer('connect:file-progress', {
+              transferId: offer.transferId,
+              name: offer.name,
+              direction: 'to_phone',
+              transferred: 0,
+              total: offer.size,
+              done: false,
+            });
+            wsServer.send('file_offer', {
+              transferId: offer.transferId,
+              name: offer.name,
+              size: offer.size,
+              mimeType: offer.mimeType,
+              port: FILE_PORT,
+            }, targetId);
+          } catch (err) {
+            wsServer.send('mac_file_error', { error: err.message }, targetId);
+          }
+        } else {
+          // Over E2EE Relay (5G / away from home): stream AES-256-GCM encrypted 96 KB chunks
+          const stat = fs.statSync(fullPath);
+          const MAX_RELAY_BYTES = 30 * 1024 * 1024;
+          if (stat.size > MAX_RELAY_BYTES) {
+            wsServer.send('mac_file_error', { error: 'File exceeds 30 MB relay limit — connect via Wi-Fi or Tailscale for larger files.' }, targetId);
+            return;
+          }
+          const name = path.basename(fullPath);
+          const mimeType = guessMime(name);
+          const transferId = crypto.randomUUID();
+          const CHUNK_SIZE = 96 * 1024;
+          const totalChunks = Math.max(1, Math.ceil(stat.size / CHUNK_SIZE));
+          const fd = fs.openSync(fullPath, 'r');
+          let index = 0;
+          let sentBytes = 0;
+
+          const sendNext = () => {
+            try {
+              const buf = Buffer.alloc(CHUNK_SIZE);
+              const bytesRead = fs.readSync(fd, buf, 0, CHUNK_SIZE, index * CHUNK_SIZE);
+              const slice = buf.subarray(0, bytesRead);
+              sentBytes += bytesRead;
+              const isLast = index >= totalChunks - 1 || bytesRead === 0;
+              wsServer.send('mac_file_chunk', {
+                transferId,
+                name,
+                mimeType,
+                size: stat.size,
+                index,
+                totalChunks,
+                data: slice.toString('base64'),
+                done: isLast,
+              }, targetId);
+              emitToRenderer('connect:file-progress', {
+                transferId,
+                name,
+                direction: 'to_phone',
+                transferred: sentBytes,
+                total: stat.size,
+                done: isLast,
+              });
+              index += 1;
+              if (!isLast) {
+                setTimeout(sendNext, 25);
+              } else {
+                fs.closeSync(fd);
+              }
+            } catch (err) {
+              try { fs.closeSync(fd); } catch {}
+              wsServer.send('mac_file_error', { error: err.message }, targetId);
+            }
+          };
+          sendNext();
+        }
+        return;
+      }
+
       emitToRenderer('connect:event', event);
 
       // Fire native macOS alerts for live incoming items
@@ -290,9 +420,29 @@ app.whenReady().then(() => {
     devices: wsServer.listDevices(),
     pairing: wsServer.getPairingInfo(),
     relayStatus,
+    keepAwake: keepAwakeId !== null,
+    allowRemoteFiles: config.allowRemoteFiles,
     scrcpyRunning: Boolean(scrcpyProc),
     filePort: FILE_PORT,
   }));
+
+  ipcMain.handle('connect:set-keep-awake', (_evt, enabled) => {
+    if (enabled) {
+      if (keepAwakeId === null) {
+        keepAwakeId = powerSaveBlocker.start('prevent-app-suspension');
+      }
+    } else if (keepAwakeId !== null) {
+      try { powerSaveBlocker.stop(keepAwakeId); } catch {}
+      keepAwakeId = null;
+    }
+    return { ok: true, keepAwake: keepAwakeId !== null };
+  });
+
+  ipcMain.handle('connect:set-allow-mac-files', (_evt, allowed) => {
+    config.allowRemoteFiles = Boolean(allowed);
+    saveConfig(config);
+    return { ok: true, allowRemoteFiles: config.allowRemoteFiles };
+  });
 
   ipcMain.handle('connect:select-device', (_evt, deviceId) => {
     return wsServer.selectDevice(String(deviceId || ''));
@@ -698,6 +848,10 @@ app.on('before-quit', () => {
     } catch {
       // ignore
     }
+  }
+  if (keepAwakeId !== null) {
+    try { powerSaveBlocker.stop(keepAwakeId); } catch {}
+    keepAwakeId = null;
   }
   if (relayClient) relayClient.stop();
   if (fileServer) fileServer.stop();
