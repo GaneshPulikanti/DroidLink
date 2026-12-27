@@ -143,7 +143,7 @@ class DroidLinkFileServer {
     this.server.listen(this.port, '0.0.0.0');
   }
 
-  registerOffer(filePath) {
+  registerOffer(filePath, options = {}) {
     const stat = fs.statSync(filePath);
     if (!stat.isFile()) throw new Error('Not a regular file');
     const id = crypto.randomUUID();
@@ -155,6 +155,7 @@ class DroidLinkFileServer {
       name,
       size: stat.size,
       mimeType: MIME_MAP[ext] || 'application/octet-stream',
+      keepAlive: Boolean(options.keepAlive),
       createdAt: Date.now(),
     };
     this.offers.set(id, offer);
@@ -305,7 +306,7 @@ class DroidLinkFileServer {
       return;
     }
 
-    // Mac -> Phone streaming download
+    // Mac -> Phone streaming download (with HTTP Range support for video seeking!)
     if (req.method === 'GET' && parsed.pathname.startsWith('/download/')) {
       const id = parsed.pathname.slice('/download/'.length);
       const offer = this.offers.get(id);
@@ -315,9 +316,30 @@ class DroidLinkFileServer {
         return;
       }
 
+      const range = req.headers.range;
+      if (range) {
+        const parts = range.replace(/bytes=/, '').split('-');
+        const start = parseInt(parts[0], 10);
+        const end = parts[1] ? parseInt(parts[1], 10) : offer.size - 1;
+        if (Number.isNaN(start) || start >= offer.size || end >= offer.size || start > end) {
+          res.writeHead(416, { 'Content-Range': `bytes */${offer.size}` });
+          res.end();
+          return;
+        }
+        res.writeHead(206, {
+          'Content-Range': `bytes ${start}-${end}/${offer.size}`,
+          'Accept-Ranges': 'bytes',
+          'Content-Length': end - start + 1,
+          'Content-Type': offer.mimeType,
+        });
+        fs.createReadStream(offer.filePath, { start, end, highWaterMark: 256 * 1024 }).pipe(res);
+        return;
+      }
+
       res.writeHead(200, {
         'Content-Type': offer.mimeType,
         'Content-Length': offer.size,
+        'Accept-Ranges': 'bytes',
         'Content-Disposition': `attachment; filename="${sanitizeFileName(offer.name)}"`,
       });
 
@@ -329,22 +351,24 @@ class DroidLinkFileServer {
       res.on('close', () => {
         if (!finished) {
           stream.destroy();
-          this.onProgress?.({
-            transferId: id,
-            name: offer.name,
-            direction: 'to_phone',
-            transferred: sent,
-            total: offer.size,
-            done: true,
-            error: 'Transfer interrupted',
-          });
+          if (!offer.keepAlive) {
+            this.onProgress?.({
+              transferId: id,
+              name: offer.name,
+              direction: 'to_phone',
+              transferred: sent,
+              total: offer.size,
+              done: true,
+              error: 'Transfer interrupted',
+            });
+          }
         }
       });
 
       stream.on('data', (chunk) => {
         sent += chunk.length;
         const now = Date.now();
-        if (now - lastEmit > 120) {
+        if (!offer.keepAlive && now - lastEmit > 120) {
           lastEmit = now;
           this.onProgress?.({
             transferId: id,
@@ -359,15 +383,17 @@ class DroidLinkFileServer {
 
       stream.on('end', () => {
         finished = true;
-        this.onProgress?.({
-          transferId: id,
-          name: offer.name,
-          direction: 'to_phone',
-          transferred: offer.size,
-          total: offer.size,
-          done: true,
-        });
-        this.offers.delete(id);
+        if (!offer.keepAlive) {
+          this.onProgress?.({
+            transferId: id,
+            name: offer.name,
+            direction: 'to_phone',
+            transferred: offer.size,
+            total: offer.size,
+            done: true,
+          });
+          this.offers.delete(id);
+        }
       });
 
       stream.on('error', (err) => {

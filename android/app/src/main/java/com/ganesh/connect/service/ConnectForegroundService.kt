@@ -95,7 +95,7 @@ class ConnectForegroundService : Service() {
                 PairingStore(this).saveDeviceName(name)
                 ConnectSocketClient.customDeviceName = name
             }
-            "mac_files_list", "mac_status", "mac_file_error", "mac_image_preview" -> {
+            "mac_files_list", "mac_status", "mac_file_error", "mac_image_preview", "mac_video_preview" -> {
                 ConnectSocketClient.emitMacEvent(type, payload)
             }
             "mac_clipboard" -> {

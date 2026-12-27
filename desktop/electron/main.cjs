@@ -218,6 +218,38 @@ app.whenReady().then(() => {
         return;
       }
 
+      if (event.type === 'mac_video_preview_req') {
+        const targetId = event.deviceId;
+        if (!config.allowRemoteFiles) {
+          wsServer.send('mac_video_preview', { ok: false, error: 'Remote Mac file access is turned OFF on your Mac.' }, targetId);
+          return;
+        }
+        const entry = wsServer.clients.get(targetId);
+        if (entry?.transport !== 'lan') {
+          wsServer.send('mac_video_preview', { ok: false, error: 'Live video streaming works on Wi-Fi or Tailscale — tap Save to download on 5G.' }, targetId);
+          return;
+        }
+        const fullPath = resolveSafeHomePath(event.payload?.path || '');
+        if (!fullPath || !fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
+          wsServer.send('mac_video_preview', { ok: false, error: 'Video not found' }, targetId);
+          return;
+        }
+        try {
+          const offer = fileServer.registerOffer(fullPath, { keepAlive: true });
+          wsServer.send('mac_video_preview', {
+            ok: true,
+            transferId: offer.transferId,
+            name: offer.name,
+            size: offer.size,
+            mimeType: offer.mimeType,
+            port: FILE_PORT,
+          }, targetId);
+        } catch (err) {
+          wsServer.send('mac_video_preview', { ok: false, error: err.message }, targetId);
+        }
+        return;
+      }
+
       if (event.type === 'mac_status_req') {
         const targetId = event.deviceId;
         getMacBatteryInfo().then((batt) => {

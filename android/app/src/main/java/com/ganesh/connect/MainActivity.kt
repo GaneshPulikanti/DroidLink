@@ -8,9 +8,12 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Base64
+import android.widget.MediaController
+import android.widget.VideoView
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import android.os.Build
 import android.os.Bundle
@@ -227,6 +230,7 @@ private fun ConnectFoxApp(
     var macSearchQuery by remember { mutableStateOf("") }
     var macPreviewItem by remember { mutableStateOf<MacEntry?>(null) }
     var macPreviewBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var macPreviewVideoUrl by remember { mutableStateOf<String?>(null) }
     var macPreviewLoading by remember { mutableStateOf(false) }
     var macPreviewError by remember { mutableStateOf("") }
 
@@ -372,6 +376,22 @@ private fun ConnectFoxApp(
                             macPreviewError = if (bmp == null) "Could not decode image" else ""
                         } catch (_: Exception) {
                             macPreviewError = "Could not decode image"
+                        }
+                    }
+                }
+                "mac_video_preview" -> {
+                    macPreviewLoading = false
+                    val ok = p.get("ok")?.asBoolean ?: false
+                    if (!ok) {
+                        macPreviewError = p.get("error")?.asString ?: "Video preview unavailable"
+                    } else {
+                        val id = p.get("transferId")?.asString.orEmpty()
+                        val vPort = if (p.has("port")) p.get("port").asInt else 8767
+                        val hostStr = ConnectSocketClient.connectedHost.ifBlank { store.load()?.host.orEmpty() }
+                        macPreviewVideoUrl = if (id.isNotBlank() && hostStr.isNotBlank()) {
+                            "http://$hostStr:$vPort/download/$id"
+                        } else {
+                            null
                         }
                     }
                 }
@@ -592,7 +612,13 @@ private fun ConnectFoxApp(
     ) {
         if (macPreviewItem != null) {
             val preview = macPreviewItem!!
-            Dialog(onDismissRequest = { macPreviewItem = null; macPreviewBitmap = null }) {
+            val closePreview = {
+                macPreviewItem = null
+                macPreviewBitmap = null
+                macPreviewVideoUrl = null
+                macPreviewError = ""
+            }
+            Dialog(onDismissRequest = closePreview) {
                 PastelCard {
                     Text(preview.name, color = FoxInk, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     Text(formatMacBytes(preview.size), color = SubtleText, fontSize = 11.5.sp, modifier = Modifier.padding(bottom = 10.dp))
@@ -605,7 +631,31 @@ private fun ConnectFoxApp(
                             .background(Color(0xFF17121E))
                     ) {
                         val bmp = macPreviewBitmap
+                        val vUrl = macPreviewVideoUrl
                         when {
+                            vUrl != null -> {
+                                val tok = ConnectSocketClient.currentConfig()?.token ?: store.load()?.token.orEmpty()
+                                AndroidView(
+                                    factory = { ctx ->
+                                        VideoView(ctx).apply {
+                                            val mc = MediaController(ctx)
+                                            mc.setAnchorView(this)
+                                            setMediaController(mc)
+                                            setVideoURI(Uri.parse(vUrl), mapOf("X-DroidLink-Token" to tok))
+                                            setOnPreparedListener { mp ->
+                                                mp.isLooping = false
+                                                start()
+                                            }
+                                            setOnErrorListener { _, _, _ ->
+                                                macPreviewError = "Could not play this video format — tap Save to Phone."
+                                                macPreviewVideoUrl = null
+                                                true
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
                             bmp != null -> Image(
                                 bitmap = bmp.asImageBitmap(),
                                 contentDescription = preview.name,
@@ -613,7 +663,7 @@ private fun ConnectFoxApp(
                                 modifier = Modifier.fillMaxSize()
                             )
                             macPreviewLoading -> Text("Loading preview...", color = Color.White, fontSize = 13.sp)
-                            else -> Text(macPreviewError.ifBlank { "Preview unavailable" }, color = Color(0xFFFECACA), fontSize = 12.5.sp)
+                            else -> Text(macPreviewError.ifBlank { "Preview unavailable" }, color = Color(0xFFFECACA), fontSize = 12.5.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(16.dp))
                         }
                     }
                     Spacer(modifier = Modifier.height(12.dp))
@@ -622,8 +672,7 @@ private fun ConnectFoxApp(
                             onClick = {
                                 macDownloadText = "Requesting ${preview.name}..."
                                 ConnectSocketClient.send("mac_file_get_req", mapOf("path" to preview.path))
-                                macPreviewItem = null
-                                macPreviewBitmap = null
+                                closePreview()
                             },
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = FoxOrange, contentColor = Color.White),
@@ -632,7 +681,7 @@ private fun ConnectFoxApp(
                             Text("Save to Phone", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         }
                         OutlinedButton(
-                            onClick = { macPreviewItem = null; macPreviewBitmap = null },
+                            onClick = closePreview,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f)
                         ) {
@@ -1180,9 +1229,17 @@ private fun ConnectFoxApp(
                                             } else if (isMacImageFile(item.name)) {
                                                 macPreviewItem = item
                                                 macPreviewBitmap = null
+                                                macPreviewVideoUrl = null
                                                 macPreviewError = ""
                                                 macPreviewLoading = true
                                                 ConnectSocketClient.send("mac_image_preview_req", mapOf("path" to item.path))
+                                            } else if (isMacVideoFile(item.name)) {
+                                                macPreviewItem = item
+                                                macPreviewBitmap = null
+                                                macPreviewVideoUrl = null
+                                                macPreviewError = ""
+                                                macPreviewLoading = true
+                                                ConnectSocketClient.send("mac_video_preview_req", mapOf("path" to item.path))
                                             } else {
                                                 macDownloadText = "Tap \"Save\" to download ${item.name}"
                                             }
@@ -1198,7 +1255,7 @@ private fun ConnectFoxApp(
                                         Column {
                                             Text(item.name, color = FoxInk, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                                             Text(
-                                                text = if (item.isDir) "Folder" else if (isMacImageFile(item.name)) "${formatMacBytes(item.size)} · Tap to preview" else formatMacBytes(item.size),
+                                                text = if (item.isDir) "Folder" else if (isMacImageFile(item.name)) "${formatMacBytes(item.size)} · Tap to preview" else if (isMacVideoFile(item.name)) "${formatMacBytes(item.size)} · Tap to play" else formatMacBytes(item.size),
                                                 color = SubtleText,
                                                 fontSize = 11.sp
                                             )
@@ -1604,6 +1661,11 @@ private fun formatMacBytes(bytes: Long): String = when {
 private fun isMacImageFile(name: String): Boolean {
     val ext = name.substringAfterLast('.', "").lowercase()
     return ext in setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "bmp", "tif", "tiff")
+}
+
+private fun isMacVideoFile(name: String): Boolean {
+    val ext = name.substringAfterLast('.', "").lowercase()
+    return ext in setOf("mp4", "mov", "m4v", "webm", "mkv", "3gp")
 }
 
 private fun macFileEmoji(name: String, isDir: Boolean): String {
