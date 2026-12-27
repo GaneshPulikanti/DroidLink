@@ -292,6 +292,8 @@ export default function App() {
   const [transfers, setTransfers] = useState([]);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const dragCounterRef = useRef(0);
+  const photosScrollRef = useRef(null);
+  const photosSentinelRef = useRef(null);
 
   // Optional Pro Screen-Off Mode (scrcpy -S via Wireless Debugging / USB)
   const [tools, setTools] = useState({ adb: false, scrcpy: false });
@@ -1096,6 +1098,27 @@ export default function App() {
     }
   }, [tab, connected, mediaSubTab]);
 
+  // Auto-load next batch of photos smoothly as the user scrolls near the bottom
+  useEffect(() => {
+    if (tab !== 'photos' || mediaSubTab !== 'photos' || !connected || !photosHasMore || photosLoading) {
+      return undefined;
+    }
+    const sentinel = photosSentinelRef.current;
+    const root = photosScrollRef.current;
+    if (!sentinel) return undefined;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          handleLoadPhotos(photos.length);
+        }
+      },
+      { root, rootMargin: '260px' }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [tab, mediaSubTab, connected, photosHasMore, photosLoading, photos.length]);
+
   const handleToggleFindPhone = async () => {
     if (!connected) {
       notify('Connect your phone first');
@@ -1844,6 +1867,7 @@ export default function App() {
 
         {tab === 'photos' && (
           <div
+            ref={photosScrollRef}
             className={`content scrollable dropzone-wrap ${isDraggingFiles ? 'drag-active' : ''}`}
             onDragEnter={handleDropZoneDragEnter}
             onDragLeave={handleDropZoneDragLeave}
@@ -2071,14 +2095,25 @@ export default function App() {
                     })}
                   </div>
                   {photosHasMore && (
-                    <div style={{ display: 'flex', justifyContent: 'center', marginTop: 18 }}>
-                      <button
-                        className="btn"
-                        onClick={() => handleLoadPhotos(photos.length)}
-                        disabled={photosLoading}
-                      >
-                        {photosLoading ? 'Loading more...' : `Load More (${photosTotal - photos.length} remaining)`}
-                      </button>
+                    <div
+                      ref={photosSentinelRef}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'center',
+                        alignItems: 'center',
+                        gap: 8,
+                        marginTop: 18,
+                        padding: '10px 0',
+                        fontSize: 12.5,
+                        color: 'var(--text-muted)',
+                      }}
+                    >
+                      <RefreshCw size={13} />
+                      <span>
+                        {photosLoading
+                          ? 'Loading more photos...'
+                          : `Scroll for more (${photosTotal - photos.length} remaining)`}
+                      </span>
                     </div>
                   )}
                 </>
