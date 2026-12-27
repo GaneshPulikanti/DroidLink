@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Download, FolderOpen, RefreshCw, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Download, FolderOpen, RefreshCw, X, ZoomIn, ZoomOut } from 'lucide-react';
 
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 5;
@@ -10,6 +10,11 @@ function clamp(v, min, max) {
 
 export default function PhotoLightbox({
   photo,
+  indexLabel,
+  hasPrev = false,
+  hasNext = false,
+  onPrev,
+  onNext,
   connected,
   transfer,
   onStreamOriginal,
@@ -40,10 +45,18 @@ export default function PhotoLightbox({
     setPan({ x: 0, y: 0 });
   }, [photo?.id]);
 
-  // Escape key closes lightbox
+  // Keyboard navigation & zoom shortcuts
   useEffect(() => {
     const onKey = (e) => {
       if (e.key === 'Escape') onClose?.();
+      if (e.key === 'ArrowLeft' && hasPrev) {
+        e.preventDefault();
+        onPrev?.();
+      }
+      if (e.key === 'ArrowRight' && hasNext) {
+        e.preventDefault();
+        onNext?.();
+      }
       if (e.key === '0') {
         setZoom(1);
         setPan({ x: 0, y: 0 });
@@ -61,7 +74,7 @@ export default function PhotoLightbox({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [onClose, onPrev, onNext, hasPrev, hasNext]);
 
   // Native non-passive pinch-to-zoom (trackpad ctrlKey+wheel & macOS gesture events)
   useEffect(() => {
@@ -176,6 +189,7 @@ export default function PhotoLightbox({
           <div style={{ minWidth: 0 }}>
             <div style={{ fontWeight: 700, fontSize: 14 }} className="dash-preview">{photo.name}</div>
             <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+              {indexLabel ? `${indexLabel} · ` : ''}
               {photo.width && photo.height ? `${photo.width}×${photo.height} · ` : ''}
               {photo.size ? `${Math.max(1, Math.round(photo.size / 1024))} KB` : 'Photo'}
               {' · Pinch or double-click to zoom'}
@@ -286,6 +300,32 @@ export default function PhotoLightbox({
             >
               <RefreshCw size={12} /> Loading HD preview...
             </div>
+          )}
+          {hasPrev && (
+            <button
+              type="button"
+              className="lightbox-nav-btn prev"
+              onClick={(e) => {
+                e.stopPropagation();
+                onPrev?.();
+              }}
+              title="Previous photo (←)"
+            >
+              <ChevronLeft size={22} />
+            </button>
+          )}
+          {hasNext && (
+            <button
+              type="button"
+              className="lightbox-nav-btn next"
+              onClick={(e) => {
+                e.stopPropagation();
+                onNext?.();
+              }}
+              title="Next photo (→)"
+            >
+              <ChevronRight size={22} />
+            </button>
           )}
           <img
             src={

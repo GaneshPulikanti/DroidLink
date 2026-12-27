@@ -352,7 +352,7 @@ class ConnectForegroundService : Service() {
                             )
                         }
                     val (ok, msg) = if (source == "storage" && relPath.isNotBlank()) {
-                        MediaAndFileHelper.uploadStorageFileToMac(host, filePort, token, relPath, progressCb)
+                        MediaAndFileHelper.uploadStorageFileToMac(host, filePort, token, relPath, null, progressCb)
                     } else {
                         MediaAndFileHelper.uploadMediaItemToMac(this, host, filePort, token, source, id, progressCb)
                     }
@@ -365,6 +365,41 @@ class ConnectForegroundService : Service() {
                             "error" to if (ok) null else msg
                         )
                     )
+                }
+            }
+            "video_preview_req" -> {
+                val streamId = payload.get("streamId")?.asString ?: return
+                val source = payload.get("source")?.asString ?: "storage"
+                val relPath = payload.get("path")?.asString.orEmpty()
+                val id = payload.get("id")?.asString.orEmpty()
+                val filePort = if (payload.has("port")) payload.get("port").asInt else 8767
+                val saved = PairingStore(this).load()
+                val host = ConnectSocketClient.connectedHost.ifBlank { saved?.host.orEmpty() }
+                val token = ConnectSocketClient.currentConfig()?.token ?: saved?.token.orEmpty()
+                if (host.isBlank() || token.isBlank()) return
+
+                transferPool.submit {
+                    val progressCb: (String, String, Long, Long, Boolean, String?) -> Unit =
+                        { _, name, transferred, total, done, err ->
+                            ConnectSocketClient.send(
+                                "file_progress",
+                                buildMap {
+                                    put("transferId", streamId)
+                                    put("kind", "preview")
+                                    put("name", name)
+                                    put("direction", "to_mac")
+                                    put("transferred", transferred)
+                                    put("total", total)
+                                    put("done", done)
+                                    if (err != null) put("error", err)
+                                }
+                            )
+                        }
+                    if (source == "storage" && relPath.isNotBlank()) {
+                        MediaAndFileHelper.uploadStorageFileToMac(host, filePort, token, relPath, streamId, progressCb)
+                    } else {
+                        MediaAndFileHelper.uploadMediaItemPreviewToMac(this, host, filePort, token, source, id, streamId, progressCb)
+                    }
                 }
             }
             "location_req" -> {

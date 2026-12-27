@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
+const os = require('node:os');
 const path = require('node:path');
 const { URL } = require('node:url');
 
@@ -72,6 +73,56 @@ class DroidLinkFileServer {
     this.port = port;
     this.server = null;
     this.offers = new Map(); // transferId -> { filePath, name, size, mimeType, createdAt }
+    this.previews = new Map(); // streamId -> { filePath, name, mimeType, size, ready }
+    this.previewDir = path.join(os.tmpdir(), 'droidlink-previews');
+    fs.mkdirSync(this.previewDir, { recursive: true });
+  }
+
+  registerPreview(name, mimeType) {
+    const id = crypto.randomUUID();
+    const safeName = sanitizeFileName(name);
+    const filePath = path.join(this.previewDir, `${id}_${safeName}`);
+    const entry = {
+      streamId: id,
+      filePath,
+      name: safeName,
+      mimeType: mimeType || MIME_MAP[path.extname(safeName).toLowerCase()] || 'video/mp4',
+      size: 0,
+      ready: false,
+    };
+    this.previews.set(id, entry);
+    return { streamId: id, url: `http://127.0.0.1:${this.port}/preview/${id}`, name: safeName, mimeType: entry.mimeType };
+  }
+
+  savePreviewToDownloads(streamId) {
+    const entry = this.previews.get(streamId);
+    if (!entry || !entry.ready || !fs.existsSync(entry.filePath)) {
+      return { ok: false, error: 'Video preview is not ready yet' };
+    }
+    const saveDir = path.join(this.downloadsDir, 'DroidLink');
+    const dest = uniqueDestPath(saveDir, entry.name);
+    try {
+      fs.copyFileSync(entry.filePath, dest);
+      return { ok: true, savedPath: dest, fileName: path.basename(dest) };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  }
+
+  releasePreview(streamId) {
+    const entry = this.previews.get(streamId);
+    if (!entry) return;
+    this.previews.delete(streamId);
+    try {
+      if (fs.existsSync(entry.filePath)) fs.unlinkSync(entry.filePath);
+    } catch {
+      // ignore
+    }
+  }
+
+  _isLoopback(req) {
+    const ip = req.socket.remoteAddress || '';
+    return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
   }
 
   start() {
@@ -118,13 +169,141 @@ class DroidLinkFileServer {
   }
 
   _handleRequest(req, res) {
+    const parsed = new URL(req.url || '/', `http://127.0.0.1:${this.port}`);
+
+    // Local loopback GET /preview/<streamId> for Electron <video> playback with Range seeking
+    if (req.method === 'GET' && parsed.pathname.startsWith('/preview/')) {
+      if (!this._isLoopback(req)) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Loopback only' }));
+        return;
+      }
+      const id = parsed.pathname.slice('/preview/'.length);
+      const entry = this.previews.get(id);
+      if (!entry || !entry.ready || !fs.existsSync(entry.filePath)) {
+        res.writeHead(404, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Preview not ready' }));
+        return;
+      }
+
+      const stat = fs.statSync(entry.filePath);
+      const fileSize = stat.size;
+      const range = req.headers.range;
+
+      if (range) {
+        const parts = range.replace(/bytes=/, '').split('-');
+        const start = parseInt(parts[0], 10);
+        const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
+        if (Number.isNaN(start) || start >= fileSize || end >= fileSize || start > end) {
+          res.writeHead(416, { 'Content-Range': `bytes */${fileSize}` });
+          res.end();
+          return;
+        }
+        const chunkSize = end - start + 1;
+        res.writeHead(206, {
+          'Content-Range': `bytes ${start}-${end}/${fileSize}`,
+          'Accept-Ranges': 'bytes',
+          'Content-Length': chunkSize,
+          'Content-Type': entry.mimeType,
+        });
+        fs.createReadStream(entry.filePath, { start, end, highWaterMark: 256 * 1024 }).pipe(res);
+      } else {
+        res.writeHead(200, {
+          'Content-Length': fileSize,
+          'Accept-Ranges': 'bytes',
+          'Content-Type': entry.mimeType,
+        });
+        fs.createReadStream(entry.filePath, { highWaterMark: 256 * 1024 }).pipe(res);
+      }
+      return;
+    }
+
     if (!this._isAuthorized(req)) {
       res.writeHead(403, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'Unauthorized' }));
       return;
     }
 
-    const parsed = new URL(req.url || '/', `http://127.0.0.1:${this.port}`);
+    // Authenticated Phone -> Mac video preview upload (streams into temp cache, not Downloads)
+    if (req.method === 'PUT' && parsed.pathname.startsWith('/preview/')) {
+      const id = parsed.pathname.slice('/preview/'.length);
+      const entry = this.previews.get(id);
+      if (!entry) {
+        res.writeHead(404, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Preview session expired' }));
+        return;
+      }
+      const total = Number(parsed.searchParams.get('size') || req.headers['content-length'] || 0);
+      const writeStream = fs.createWriteStream(entry.filePath, { highWaterMark: 128 * 1024 });
+      let received = 0;
+      let lastEmit = 0;
+      let completed = false;
+
+      const fail = (errMsg) => {
+        if (completed) return;
+        completed = true;
+        writeStream.destroy();
+        try {
+          if (fs.existsSync(entry.filePath)) fs.unlinkSync(entry.filePath);
+        } catch {
+          // ignore
+        }
+        this.onProgress?.({
+          transferId: id,
+          kind: 'preview',
+          name: entry.name,
+          direction: 'to_mac',
+          transferred: received,
+          total: total || received,
+          done: true,
+          error: errMsg,
+        });
+      };
+
+      req.on('data', (chunk) => {
+        received += chunk.length;
+        const now = Date.now();
+        if (now - lastEmit > 120) {
+          lastEmit = now;
+          this.onProgress?.({
+            transferId: id,
+            kind: 'preview',
+            name: entry.name,
+            direction: 'to_mac',
+            transferred: received,
+            total: total || received,
+            done: false,
+          });
+        }
+      });
+
+      req.on('end', () => {
+        if (completed) return;
+        completed = true;
+        writeStream.end(() => {
+          entry.size = received;
+          entry.ready = true;
+          this.onProgress?.({
+            transferId: id,
+            kind: 'preview',
+            name: entry.name,
+            direction: 'to_mac',
+            transferred: received,
+            total: total || received,
+            done: true,
+            previewUrl: `http://127.0.0.1:${this.port}/preview/${id}`,
+          });
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, size: received }));
+        });
+      });
+
+      req.on('aborted', () => fail('Preview interrupted'));
+      req.on('error', (err) => fail(err.message));
+      writeStream.on('error', (err) => fail(err.message));
+      req.pipe(writeStream);
+      return;
+    }
 
     // Mac -> Phone streaming download
     if (req.method === 'GET' && parsed.pathname.startsWith('/download/')) {
@@ -303,6 +482,14 @@ class DroidLinkFileServer {
       this.server = null;
     }
     this.offers.clear();
+    for (const id of [...this.previews.keys()]) {
+      this.releasePreview(id);
+    }
+    try {
+      fs.rmSync(this.previewDir, { recursive: true, force: true });
+    } catch {
+      // ignore
+    }
   }
 }
 

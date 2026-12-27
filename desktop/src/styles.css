@@ -1490,6 +1490,45 @@ button, input, textarea {
   will-change: transform;
 }
 
+.video-lightbox-player {
+  width: 100%;
+  max-height: calc(90vh - 96px);
+  background: #000;
+  outline: none;
+  display: block;
+}
+
+.lightbox-nav-btn {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 8;
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(255, 255, 255, 0.72);
+  background: rgba(34, 26, 44, 0.62);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  transition: background 0.14s ease, transform 0.14s ease;
+}
+
+.lightbox-nav-btn:hover {
+  background: rgba(236, 124, 56, 0.92);
+  transform: translateY(-50%) scale(1.06);
+}
+
+.lightbox-nav-btn.prev {
+  left: 12px;
+}
+
+.lightbox-nav-btn.next {
+  right: 12px;
+}
+
 /* Drag-and-drop & Live High-Speed Transfers */
 .dropzone-wrap {
   position: relative;

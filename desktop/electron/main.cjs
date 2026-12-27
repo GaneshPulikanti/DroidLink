@@ -365,6 +365,22 @@ app.whenReady().then(() => {
     }
   });
 
+  ipcMain.handle('connect:start-video-preview', (_evt, { name, mimeType }) => {
+    if (!fileServer) return { ok: false, error: 'File server not running' };
+    const info = fileServer.registerPreview(name, mimeType);
+    return { ok: true, ...info, port: FILE_PORT };
+  });
+
+  ipcMain.handle('connect:save-video-preview', (_evt, streamId) => {
+    if (!fileServer) return { ok: false, error: 'File server not running' };
+    return fileServer.savePreviewToDownloads(String(streamId || ''));
+  });
+
+  ipcMain.handle('connect:release-video-preview', (_evt, streamId) => {
+    if (fileServer) fileServer.releasePreview(String(streamId || ''));
+    return { ok: true };
+  });
+
   ipcMain.handle('connect:open-external', async (_evt, rawUrl) => {
     const urlStr = String(rawUrl || '').trim();
     if (!/^https?:\/\//i.test(urlStr)) {

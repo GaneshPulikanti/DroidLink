@@ -49,6 +49,7 @@ import H264ScreenCanvas from './H264ScreenCanvas.jsx';
 import MusicPlayerCard from './MusicPlayerCard.jsx';
 import DeviceMapCard from './DeviceMapCard.jsx';
 import PhotoLightbox from './PhotoLightbox.jsx';
+import VideoLightbox from './VideoLightbox.jsx';
 
 const DEMO_MESSAGES = [
   {
@@ -279,6 +280,11 @@ export default function App() {
   const [photosPermOk, setPhotosPermOk] = useState(true);
   const [photosLoading, setPhotosLoading] = useState(false);
   const [activePhoto, setActivePhoto] = useState(null); // { id, name, mimeType, thumb, data?, loading? }
+  const [activeVideo, setActiveVideo] = useState(null); // { streamId, url, entry, name, size, transferred, total, ready, error, savedPath }
+  const activeVideoRef = useRef(null);
+  useEffect(() => {
+    activeVideoRef.current = activeVideo;
+  }, [activeVideo]);
   const [selectedPhotoIds, setSelectedPhotoIds] = useState([]);
   const [mediaSubTab, setMediaSubTab] = useState('photos'); // 'photos' | 'files'
   const [filesCategory, setFilesCategory] = useState('storage'); // 'storage' | 'downloads' | 'videos' | 'audio'
@@ -410,6 +416,21 @@ export default function App() {
 
     const offFileProgress = api.onFileProgress
       ? api.onFileProgress((p) => {
+        if (p.kind === 'preview') {
+          setActiveVideo((prev) =>
+            prev && prev.streamId === p.transferId
+              ? {
+                ...prev,
+                transferred: p.transferred ?? prev.transferred,
+                total: p.total ?? prev.total,
+                ready: Boolean(p.done && !p.error),
+                url: p.previewUrl || prev.url,
+                error: p.error || '',
+              }
+              : prev
+          );
+          return;
+        }
         upsertTransfer(p);
         if (p.done && p.error) {
           notify(`Transfer failed (${p.name}): ${p.error}`);
@@ -528,7 +549,21 @@ export default function App() {
           setSelectedFileKeys([]);
           break;
         case 'file_progress':
-          upsertTransfer(payload);
+          if (payload.kind === 'preview') {
+            setActiveVideo((prev) =>
+              prev && prev.streamId === payload.transferId
+                ? {
+                  ...prev,
+                  transferred: payload.transferred ?? prev.transferred,
+                  total: payload.total ?? prev.total,
+                  ready: prev.ready || Boolean(payload.done && !payload.error),
+                  error: payload.error || prev.error || '',
+                }
+                : prev
+            );
+          } else {
+            upsertTransfer(payload);
+          }
           break;
         case 'photos_list':
           setPhotosLoading(false);
@@ -926,6 +961,99 @@ export default function App() {
   const handleOpenPhoto = async (photo) => {
     setActivePhoto({ ...photo, loading: true, data: null });
     await api?.sendCommand('photo_full_req', { id: photo.id });
+  };
+
+  const activePhotoIndex = activePhoto ? photos.findIndex((p) => p.id === activePhoto.id) : -1;
+
+  const handleStepPhoto = (delta) => {
+    if (activePhotoIndex < 0) return;
+    const nextIdx = activePhotoIndex + delta;
+    if (nextIdx >= 0 && nextIdx < photos.length) {
+      handleOpenPhoto(photos[nextIdx]);
+      // Pre-fetch next batch when nearing the end
+      if (delta > 0 && nextIdx >= photos.length - 4 && photosHasMore && !photosLoading) {
+        handleLoadPhotos(photos.length);
+      }
+    }
+  };
+
+  const isVideoEntry = (en) => {
+    if (!en || en.isDir) return false;
+    const mime = (en.mimeType || '').toLowerCase();
+    if (mime.startsWith('video/')) return true;
+    return /\.(mp4|mov|m4v|webm|mkv|3gp)$/i.test(en.name || '');
+  };
+
+  const videoEntries = useMemo(
+    () => filesEntries.filter((en) => isVideoEntry(en)),
+    [filesEntries]
+  );
+
+  const handleCloseVideo = async () => {
+    const cur = activeVideoRef.current;
+    setActiveVideo(null);
+    if (cur?.streamId) {
+      await api?.releaseVideoPreview?.(cur.streamId);
+    }
+  };
+
+  const handleOpenVideo = async (entry) => {
+    if (!connected || !entry || entry.isDir) return;
+    if (!api?.startVideoPreview) {
+      notify('Please restart the Mac app (npm run dev) to enable video playback.');
+      return;
+    }
+    const prev = activeVideoRef.current;
+    if (prev?.streamId) {
+      api?.releaseVideoPreview?.(prev.streamId);
+    }
+    const res = await api.startVideoPreview(entry.name, entry.mimeType || 'video/mp4');
+    if (!res?.ok) {
+      notify(res?.error || 'Could not start video preview');
+      return;
+    }
+    setActiveVideo({
+      streamId: res.streamId,
+      url: res.url,
+      entry,
+      name: entry.name,
+      size: entry.size || 0,
+      transferred: 0,
+      total: entry.size || 0,
+      ready: false,
+      error: '',
+      savedPath: '',
+    });
+    await api.sendCommand('video_preview_req', {
+      streamId: res.streamId,
+      source: entry.source || filesCategory,
+      path: entry.path || '',
+      id: entry.id || '',
+      port: res.port || 8767,
+    });
+  };
+
+  const handleSaveActiveVideo = async () => {
+    if (!activeVideo?.streamId || !api?.saveVideoPreview) return;
+    const res = await api.saveVideoPreview(activeVideo.streamId);
+    if (res?.ok) {
+      setActiveVideo((prev) => (prev ? { ...prev, saved: true, savedPath: res.savedPath } : prev));
+      notify(`Saved to Downloads/DroidLink/${res.fileName}`);
+    } else {
+      notify(res?.error || 'Could not save video');
+    }
+  };
+
+  const activeVideoIndex = activeVideo
+    ? videoEntries.findIndex((v) => (v.id || v.path || v.name) === (activeVideo.entry?.id || activeVideo.entry?.path || activeVideo.name))
+    : -1;
+
+  const handleStepVideo = (delta) => {
+    if (activeVideoIndex < 0) return;
+    const nextIdx = activeVideoIndex + delta;
+    if (nextIdx >= 0 && nextIdx < videoEntries.length) {
+      handleOpenVideo(videoEntries[nextIdx]);
+    }
   };
 
   const handleSaveActivePhoto = async () => {
@@ -2272,15 +2400,28 @@ export default function App() {
                               Open
                             </button>
                           ) : (
-                            <button
-                              className="btn btn-sm btn-primary"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handlePullSingleFile(en);
-                              }}
-                            >
-                              <Download size={12} /> Download
-                            </button>
+                            <div className="row-sm" style={{ gap: 6, flexShrink: 0 }}>
+                              {isVideoEntry(en) && (
+                                <button
+                                  className="btn btn-sm"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleOpenVideo(en);
+                                  }}
+                                >
+                                  <Play size={12} /> Play
+                                </button>
+                              )}
+                              <button
+                                className="btn btn-sm btn-primary"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handlePullSingleFile(en);
+                                }}
+                              >
+                                <Download size={12} /> Download
+                              </button>
+                            </div>
                           )}
                         </div>
                       );
@@ -2923,6 +3064,11 @@ export default function App() {
       {activePhoto && (
         <PhotoLightbox
           photo={activePhoto}
+          indexLabel={activePhotoIndex >= 0 ? `${activePhotoIndex + 1} / ${photosTotal || photos.length}` : ''}
+          hasPrev={activePhotoIndex > 0}
+          hasNext={activePhotoIndex >= 0 && activePhotoIndex < photos.length - 1}
+          onPrev={() => handleStepPhoto(-1)}
+          onNext={() => handleStepPhoto(1)}
           connected={connected}
           transfer={transfers.find(
             (t) =>
@@ -2934,6 +3080,20 @@ export default function App() {
           onRevealFile={handleRevealFile}
           onSave={handleSaveActivePhoto}
           onClose={() => setActivePhoto(null)}
+        />
+      )}
+
+      {activeVideo && (
+        <VideoLightbox
+          video={activeVideo}
+          indexLabel={activeVideoIndex >= 0 ? `${activeVideoIndex + 1} / ${videoEntries.length}` : ''}
+          hasPrev={activeVideoIndex > 0}
+          hasNext={activeVideoIndex >= 0 && activeVideoIndex < videoEntries.length - 1}
+          onPrev={() => handleStepVideo(-1)}
+          onNext={() => handleStepVideo(1)}
+          onSave={handleSaveActiveVideo}
+          onReveal={handleRevealFile}
+          onClose={handleCloseVideo}
         />
       )}
 

@@ -839,6 +839,7 @@ object MediaAndFileHelper {
         port: Int,
         token: String,
         relativePath: String,
+        previewStreamId: String? = null,
         onProgress: ((transferId: String, name: String, transferred: Long, total: Long, done: Boolean, error: String?) -> Unit)? = null
     ): Pair<Boolean, String> {
         val root = Environment.getExternalStorageDirectory().canonicalFile
@@ -851,13 +852,17 @@ object MediaAndFileHelper {
         val safeName = sanitizeName(file.name)
         val size = file.length()
         val mime = guessMimeType(safeName)
-        val transferId = UUID.randomUUID().toString()
+        val transferId = previewStreamId ?: UUID.randomUUID().toString()
         var conn: HttpURLConnection? = null
         var transferred = 0L
 
         return try {
-            val encodedName = URLEncoder.encode(safeName, "UTF-8")
-            val url = URL("http://$host:$port/upload?name=$encodedName&id=$transferId&size=$size")
+            val url = if (!previewStreamId.isNullOrBlank()) {
+                URL("http://$host:$port/preview/$previewStreamId?size=$size")
+            } else {
+                val encodedName = URLEncoder.encode(safeName, "UTF-8")
+                URL("http://$host:$port/upload?name=$encodedName&id=$transferId&size=$size")
+            }
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "PUT"
                 doOutput = true
@@ -900,6 +905,97 @@ object MediaAndFileHelper {
         } catch (e: Exception) {
             val msg = e.message ?: "Upload failed"
             onProgress?.invoke(transferId, safeName, transferred, size, true, msg)
+            false to msg
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    fun uploadMediaItemPreviewToMac(
+        context: Context,
+        host: String,
+        port: Int,
+        token: String,
+        source: String,
+        idStr: String,
+        streamId: String,
+        onProgress: ((transferId: String, name: String, transferred: Long, total: Long, done: Boolean, error: String?) -> Unit)? = null
+    ): Pair<Boolean, String> {
+        val id = idStr.toLongOrNull() ?: return false to "Invalid file ID"
+        val baseUri = when (source) {
+            "videos" -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            "audio" -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            "downloads" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            } else {
+                MediaStore.Files.getContentUri("external")
+            }
+            else -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        }
+        val uri = ContentUris.withAppendedId(baseUri, id)
+        val resolver = context.contentResolver
+        var displayName = "video_$id.mp4"
+        var size = -1L
+        try {
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val nIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (nIdx >= 0 && !c.isNull(nIdx)) displayName = c.getString(nIdx)
+                    val sIdx = c.getColumnIndex(OpenableColumns.SIZE)
+                    if (sIdx >= 0 && !c.isNull(sIdx)) size = c.getLong(sIdx)
+                }
+            }
+        } catch (_: Exception) {
+        }
+        val safeName = sanitizeName(displayName)
+        val mime = resolver.getType(uri) ?: guessMimeType(safeName)
+        var conn: HttpURLConnection? = null
+        var transferred = 0L
+
+        return try {
+            val sizeParam = if (size > 0) size else 0L
+            val url = URL("http://$host:$port/preview/$streamId?size=$sizeParam")
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "PUT"
+                doOutput = true
+                connectTimeout = 10_000
+                readTimeout = 60_000
+                setRequestProperty("X-DroidLink-Token", token)
+                setRequestProperty("Content-Type", mime)
+                if (size > 0) setFixedLengthStreamingMode(size) else setChunkedStreamingMode(64 * 1024)
+            }
+
+            onProgress?.invoke(streamId, safeName, 0L, sizeParam, false, null)
+            var lastEmit = 0L
+            val input = resolver.openInputStream(uri) ?: throw IllegalStateException("Could not open video")
+            input.use { src ->
+                conn.outputStream.use { dst ->
+                    val buffer = ByteArray(128 * 1024)
+                    while (true) {
+                        val read = src.read(buffer)
+                        if (read == -1) break
+                        dst.write(buffer, 0, read)
+                        transferred += read
+                        val now = System.currentTimeMillis()
+                        if (now - lastEmit > 160L) {
+                            lastEmit = now
+                            onProgress?.invoke(streamId, safeName, transferred, maxOf(sizeParam, transferred), false, null)
+                        }
+                    }
+                    dst.flush()
+                }
+            }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                val msg = "Preview HTTP $code"
+                onProgress?.invoke(streamId, safeName, transferred, maxOf(sizeParam, transferred), true, msg)
+                return false to msg
+            }
+            onProgress?.invoke(streamId, safeName, transferred, maxOf(sizeParam, transferred), true, null)
+            true to safeName
+        } catch (e: Exception) {
+            val msg = e.message ?: "Preview failed"
+            onProgress?.invoke(streamId, safeName, transferred, maxOf(size, transferred), true, msg)
             false to msg
         } finally {
             conn?.disconnect()
