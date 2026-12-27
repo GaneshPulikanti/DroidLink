@@ -1345,6 +1345,42 @@ private fun ConnectFoxApp(
                         )
                     }
 
+                    if (!corePermsOk || !notifAccessOk) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        PastelCard {
+                            Text(
+                                text = "New Phone? Unlock SMS & Call Logs",
+                                color = FoxInk,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "If SMS, Call Logs, or Notification Access appear blocked:\n" +
+                                    "1. Tap Open App Info below\n" +
+                                    "2. Tap ⋮ (top-right) → Allow restricted settings\n" +
+                                    "3. Come back and tap each checklist row above",
+                                color = SubtleText,
+                                fontSize = 12.5.sp,
+                                lineHeight = 19.sp
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Button(
+                                onClick = {
+                                    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                        data = Uri.parse("package:${context.packageName}")
+                                    }
+                                    context.startActivity(intent)
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = FoxOrange, contentColor = Color.White),
+                                modifier = Modifier.fillMaxWidth().height(40.dp)
+                            ) {
+                                Text("Open App Info", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            }
+                        }
+                    }
+
                     Spacer(modifier = Modifier.height(14.dp))
 
                     PastelCard {
