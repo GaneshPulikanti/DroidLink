@@ -1,5 +1,6 @@
 package com.ganesh.connect.service
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -19,6 +20,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
 import android.telephony.PhoneStateListener
@@ -939,6 +941,30 @@ class ConnectForegroundService : Service() {
         }
         discoveryTicker = runnable
         handler.postDelayed(runnable, 2_000)
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Auto-restart the live bridge if the user swipes DroidLink away from Recents
+        if (PairingStore(this).load() != null) {
+            try {
+                val restartIntent = Intent(applicationContext, ConnectForegroundService::class.java)
+                val pi = PendingIntent.getForegroundService(
+                    applicationContext,
+                    1002,
+                    restartIntent,
+                    PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val am = getSystemService(ALARM_SERVICE) as AlarmManager
+                am.setAndAllowWhileIdle(
+                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    SystemClock.elapsedRealtime() + 1500L,
+                    pi
+                )
+            } catch (_: Exception) {
+                // On strict OEM builds, NotificationListenerService watchdog restarts us too
+            }
+        }
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {

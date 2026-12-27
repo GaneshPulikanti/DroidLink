@@ -4,8 +4,10 @@ import android.app.Notification
 import android.app.RemoteInput
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import com.ganesh.connect.data.PairingStore
 import com.ganesh.connect.data.Protocol
 import com.ganesh.connect.net.ConnectSocketClient
 import java.util.concurrent.ConcurrentHashMap
@@ -16,6 +18,7 @@ class ConnectNotificationListener : NotificationListenerService() {
         super.onListenerConnected()
         instance = this
         MediaSessionHelper.start(this)
+        ensureBridgeAlive()
         if (ConnectSocketClient.isConnected) {
             pushActiveNotifications()
         }
@@ -28,8 +31,28 @@ class ConnectNotificationListener : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
-        if (!ConnectSocketClient.isConnected) return
+        if (!ConnectSocketClient.isConnected) {
+            ensureBridgeAlive()
+            return
+        }
         sendNotification(sbn)
+    }
+
+    /**
+     * System-bound watchdog: if ColorOS/Android killed our foreground service after
+     * swiping DroidLink from Recents, restart it automatically (throttled to 30s).
+     */
+    private fun ensureBridgeAlive() {
+        if (ConnectSocketClient.isActiveOrConnecting()) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastRestartAttemptMs < 30_000L) return
+        if (PairingStore(this).load() == null) return
+        lastRestartAttemptMs = now
+        try {
+            ConnectForegroundService.start(this)
+        } catch (_: Exception) {
+            // ignore on strict background-start limits
+        }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
@@ -267,6 +290,7 @@ class ConnectNotificationListener : NotificationListenerService() {
 
     companion object {
         var instance: ConnectNotificationListener? = null
+        @Volatile private var lastRestartAttemptMs: Long = 0L
         @Volatile private var activeCallNotifKey: String? = null
         @Volatile private var activeCallActions: List<Notification.Action> = emptyList()
         private val replyActions = ConcurrentHashMap<String, ReplyEntry>()
