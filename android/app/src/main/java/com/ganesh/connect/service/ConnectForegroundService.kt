@@ -87,8 +87,7 @@ class ConnectForegroundService : Service() {
                 if (name.isNotBlank()) {
                     val store = PairingStore(this)
                     store.load()?.let { store.save(it.copy(name = name)) }
-                    val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-                    nm.notify(101, buildNotification("Connected to $name"))
+                    ConnectSocketClient.notifyDesktopNameChanged(name)
                 }
             }
             "set_device_name" -> {

@@ -304,8 +304,13 @@ private fun ConnectFoxApp(
                 feedback = ""
             }
         }
+        val nameListener: (String) -> Unit = { newName -> desktopName = newName }
         ConnectSocketClient.addStatusListener(listener)
-        onDispose { ConnectSocketClient.removeStatusListener(listener) }
+        ConnectSocketClient.addDesktopNameListener(nameListener)
+        onDispose {
+            ConnectSocketClient.removeStatusListener(listener)
+            ConnectSocketClient.removeDesktopNameListener(nameListener)
+        }
     }
 
     val permissionsToRequest = remember {

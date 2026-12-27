@@ -104,7 +104,29 @@ object ConnectSocketClient {
     fun currentConfig(): PairingConfig? = activeConfig
 
     private val statusListeners = CopyOnWriteArraySet<(connected: Boolean, text: String) -> Unit>()
+    private val desktopNameListeners = CopyOnWriteArraySet<(String) -> Unit>()
     var onCommand: ((type: String, payload: JsonObject) -> Unit)? = null
+
+    fun addDesktopNameListener(listener: (String) -> Unit) {
+        desktopNameListeners.add(listener)
+    }
+
+    fun removeDesktopNameListener(listener: (String) -> Unit) {
+        desktopNameListeners.remove(listener)
+    }
+
+    fun notifyDesktopNameChanged(newName: String) {
+        val clean = newName.trim()
+        if (clean.isBlank()) return
+        activeConfig = activeConfig?.copy(name = clean)
+        if (isConnected) {
+            val via = if (usingRelay) " (E2EE Relay)" else ""
+            updateStatus(true, "Connected to $clean$via")
+        }
+        handler.post {
+            desktopNameListeners.forEach { it(clean) }
+        }
+    }
 
     fun addStatusListener(listener: (connected: Boolean, text: String) -> Unit) {
         statusListeners.add(listener)
@@ -313,8 +335,13 @@ object ConnectSocketClient {
                         "auth_ok" -> {
                             isConnecting = false
                             cancelReconnect()
-                            val via = if (isRelay) " (E2EE Relay)" else ""
-                            updateStatus(true, "Connected to ${payload.get("desktopName")?.asString ?: config.name}$via")
+                            val dName = payload.get("desktopName")?.asString?.trim().orEmpty()
+                            if (dName.isNotBlank()) {
+                                notifyDesktopNameChanged(dName)
+                            } else {
+                                val via = if (isRelay) " (E2EE Relay)" else ""
+                                updateStatus(true, "Connected to ${config.name}$via")
+                            }
                         }
                         "auth_error" -> {
                             isConnecting = false
