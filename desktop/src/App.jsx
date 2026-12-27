@@ -40,6 +40,7 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  Users,
   Volume1,
   Volume2,
   X,
@@ -179,6 +180,7 @@ function formatBytes(bytes) {
 const TABS = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'messages', label: 'Messages', icon: MessageSquare },
+  { id: 'contacts', label: 'Contacts', icon: Users },
   { id: 'photos', label: 'Photos & Files', icon: ImageIcon },
   { id: 'notifications', label: 'Notifications', icon: Bell },
   { id: 'calls', label: 'Calls & Dialer', icon: Phone },
@@ -220,6 +222,7 @@ export default function App() {
 
   const [messages, setMessages] = useState([]);
   const [contacts, setContacts] = useState([]);
+  const [contactSearch, setContactSearch] = useState('');
   const [selectedAddress, setSelectedAddress] = useState('');
   const [newNumber, setNewNumber] = useState('');
   const [draft, setDraft] = useState('');
@@ -858,6 +861,46 @@ export default function App() {
       .filter((c) => (c.name || '').toLowerCase().includes(q) || (c.number || '').toLowerCase().includes(q))
       .slice(0, 6);
   }, [contacts, newNumber]);
+
+  const contactByDigits = useMemo(() => {
+    const map = new Map();
+    for (const c of contacts) {
+      const digits = (c.number || '').replace(/\D/g, '');
+      if (digits.length >= 7) {
+        const key = digits.length > 10 ? digits.slice(-10) : digits;
+        if (!map.has(key)) map.set(key, c.name || c.number);
+      }
+    }
+    return map;
+  }, [contacts]);
+
+  const lookupContactLabel = useCallback((rawNumber, fallback = '') => {
+    if (fallback && fallback !== rawNumber) return fallback;
+    const digits = (rawNumber || '').replace(/\D/g, '');
+    if (digits.length >= 7) {
+      const key = digits.length > 10 ? digits.slice(-10) : digits;
+      if (contactByDigits.has(key)) return contactByDigits.get(key);
+    }
+    return fallback || rawNumber || 'Unknown';
+  }, [contactByDigits]);
+
+  const filteredContacts = useMemo(() => {
+    const q = contactSearch.trim().toLowerCase();
+    if (!q) return contacts;
+    return contacts.filter(
+      (c) =>
+        (c.name || '').toLowerCase().includes(q) ||
+        (c.number || '').toLowerCase().includes(q)
+    );
+  }, [contacts, contactSearch]);
+
+  const callSearchMatches = useMemo(() => {
+    const q = dialNumber.trim().toLowerCase();
+    if (!q) return [];
+    return contacts
+      .filter((c) => (c.name || '').toLowerCase().includes(q) || (c.number || '').toLowerCase().includes(q))
+      .slice(0, 5);
+  }, [contacts, dialNumber]);
 
   const handleStartNewThread = (e) => {
     e.preventDefault();
@@ -2855,16 +2898,126 @@ export default function App() {
           </div>
         )}
 
+        {tab === 'contacts' && (
+          <div className="content scrollable">
+            <div className="card" style={{ marginBottom: 14 }}>
+              <div className="device-row" style={{ flexWrap: 'wrap', gap: 10 }}>
+                <div>
+                  <h3 style={{ fontSize: 15 }}>Contacts ({contacts.length})</h3>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                    Search your phonebook to call or message anyone directly.
+                  </div>
+                </div>
+                <div className="row-sm" style={{ flexWrap: 'wrap' }}>
+                  <input
+                    className="input"
+                    style={{ width: 240, padding: '7px 12px', fontSize: 13 }}
+                    placeholder="Search name or number..."
+                    value={contactSearch}
+                    onChange={(e) => setContactSearch(e.target.value)}
+                  />
+                  <button
+                    className="btn btn-sm"
+                    disabled={!connected}
+                    onClick={handleSync}
+                  >
+                    <RefreshCw size={13} /> Sync
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {filteredContacts.length === 0 ? (
+              <div className="empty-state" style={{ height: 'auto', padding: 48 }}>
+                <Users size={32} />
+                <h3>{contacts.length === 0 ? 'No Contacts Synced Yet' : 'No Matching Contacts'}</h3>
+                <p style={{ fontSize: 13 }}>
+                  {contacts.length === 0
+                    ? 'Allow Contacts permission on your phone and click Sync.'
+                    : 'Try a different name or phone number.'}
+                </p>
+              </div>
+            ) : (
+              <div className="contacts-grid">
+                {filteredContacts.slice(0, 200).map((c) => {
+                  const initial = (c.name || '#').trim().charAt(0).toUpperCase();
+                  return (
+                    <div key={`${c.name}-${c.number}`} className="contact-card">
+                      <div className="row-sm" style={{ minWidth: 0, flex: 1 }}>
+                        <span className="contact-avatar">{initial}</span>
+                        <div style={{ minWidth: 0 }}>
+                          <div className="dash-preview" style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--text)' }}>
+                            {c.name}
+                          </div>
+                          <div className="dash-preview" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                            {c.number}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="row-sm" style={{ gap: 6, flexShrink: 0 }}>
+                        <button
+                          className="btn btn-sm"
+                          title={`Message ${c.name}`}
+                          onClick={() => {
+                            openContactThread(c.name, c.number);
+                            setTab('messages');
+                          }}
+                        >
+                          <MessageSquare size={12} /> Message
+                        </button>
+                        <button
+                          className="btn btn-sm btn-primary"
+                          title={`Call ${c.name}`}
+                          onClick={() => handlePlaceCall(c.number, c.name)}
+                        >
+                          <Phone size={12} /> Call
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {filteredContacts.length > 200 && (
+              <div style={{ textAlign: 'center', fontSize: 12, color: 'var(--text-muted)', marginTop: 14 }}>
+                Showing first 200 of {filteredContacts.length} contacts — type in Search to filter.
+              </div>
+            )}
+          </div>
+        )}
+
         {tab === 'calls' && (
           <div className="content scrollable">
             <div className="calls-layout">
               <div className="card">
                 <input
                   className="input dialer-display"
-                  placeholder="Enter number"
+                  placeholder="Enter number or search contact"
                   value={dialNumber}
                   onChange={(e) => setDialNumber(e.target.value)}
                 />
+                {callSearchMatches.length > 0 && (
+                  <div className="stack-sm" style={{ marginBottom: 10 }}>
+                    {callSearchMatches.map((c) => (
+                      <div
+                        key={`dial-${c.name}-${c.number}`}
+                        className="dash-item device-row"
+                        style={{ padding: '7px 10px' }}
+                      >
+                        <div style={{ minWidth: 0 }}>
+                          <div className="dash-preview" style={{ fontWeight: 600, fontSize: 12.5 }}>{c.name}</div>
+                          <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{c.number}</div>
+                        </div>
+                        <button
+                          className="btn btn-sm btn-primary"
+                          onClick={() => handlePlaceCall(c.number, c.name)}
+                        >
+                          <Phone size={11} /> Call
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <div className="dialpad">
                   {['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'].map((k) => (
                     <button key={k} className="dial-key" onClick={() => setDialNumber((p) => p + k)}>
@@ -2915,7 +3068,7 @@ export default function App() {
                             color={c.type === 'missed' ? '#ef4444' : c.type === 'outgoing' ? '#60a5fa' : '#22c55e'}
                           />
                           <div>
-                            <div style={{ fontSize: 13, fontWeight: 600 }}>{c.contactName || c.number}</div>
+                            <div style={{ fontSize: 13, fontWeight: 600 }}>{lookupContactLabel(c.number, c.contactName)}</div>
                             <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                               {c.number} · {formatTime(c.date)} · {formatDuration(c.duration)}
                             </div>

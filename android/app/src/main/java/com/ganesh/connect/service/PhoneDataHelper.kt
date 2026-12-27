@@ -142,7 +142,7 @@ object PhoneDataHelper {
         return result
     }
 
-    fun readContacts(context: Context, limit: Int = 400): List<Map<String, String>> {
+    fun readContacts(context: Context, limit: Int = 1500): List<Map<String, String>> {
         val result = mutableListOf<Map<String, String>>()
         val seenKeys = mutableSetOf<String>()
         try {
