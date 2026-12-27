@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, Tray, nativeImage, dialog, ipcMain, Notification, clipboard, shell, powerSaveBlocker } = require('electron');
+const { app, BrowserWindow, Menu, Tray, nativeImage, dialog, ipcMain, Notification, clipboard, shell, powerSaveBlocker, powerMonitor } = require('electron');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -288,7 +288,31 @@ function createWindow({ showImmediately = true } = {}) {
 function installAppMenu() {
   const template = [
     ...(process.platform === 'darwin'
-      ? [{ label: 'DroidLink', submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' }] }]
+      ? [{
+          label: 'DroidLink',
+          submenu: [
+            { role: 'about' },
+            { type: 'separator' },
+            { role: 'hide' },
+            { role: 'hideOthers' },
+            { role: 'unhide' },
+            { type: 'separator' },
+            {
+              label: 'Hide to Menu Bar',
+              accelerator: 'Command+Q',
+              click: () => {
+                if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide();
+              },
+            },
+            {
+              label: 'Quit DroidLink Completely',
+              click: () => {
+                isQuitting = true;
+                app.quit();
+              },
+            },
+          ],
+        }]
       : []),
     { role: 'editMenu' },
     {
@@ -1126,9 +1150,22 @@ app.whenReady().then(() => {
   app.on('activate', () => {
     showMainWindow();
   });
+
+  // Never block macOS logout/restart/shutdown
+  if (powerMonitor) {
+    powerMonitor.on('shutdown', () => {
+      isQuitting = true;
+    });
+  }
 });
 
-app.on('before-quit', () => {
+app.on('before-quit', (event) => {
+  const keepInTray = appConfig ? appConfig.minimizeToTray !== false : true;
+  if (!isQuitting && keepInTray && tray) {
+    event.preventDefault();
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide();
+    return;
+  }
   isQuitting = true;
   if (scrcpyProc) {
     try {
