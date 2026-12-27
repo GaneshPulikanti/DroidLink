@@ -8,6 +8,8 @@ contextBridge.exposeInMainWorld('connectAPI', {
   copyText: (text) => ipcRenderer.invoke('connect:copy-text', text),
   readClipboard: () => ipcRenderer.invoke('connect:read-clipboard'),
   respondPair: (requestId, allow) => ipcRenderer.invoke('connect:respond-pair', { requestId, allow }),
+  saveFile: (name, base64) => ipcRenderer.invoke('connect:save-file', { name, base64 }),
+  sendFileDialog: () => ipcRenderer.invoke('connect:send-file-dialog'),
   checkTools: () => ipcRenderer.invoke('connect:check-tools'),
   adbDiscover: () => ipcRenderer.invoke('connect:adb-discover'),
   adbPair: (endpoint, code) => ipcRenderer.invoke('connect:adb-pair', { endpoint, code }),

@@ -176,6 +176,40 @@ class ConnectForegroundService : Service() {
                     }
                 }
             }
+            "photos_list_req" -> {
+                val limit = if (payload.has("limit")) payload.get("limit").asInt.coerceIn(1, 48) else 24
+                val offset = if (payload.has("offset")) payload.get("offset").asInt.coerceAtLeast(0) else 0
+                Thread {
+                    val res = MediaAndFileHelper.listRecentPhotos(this, limit = limit, offset = offset)
+                    ConnectSocketClient.send("photos_list", res)
+                }.start()
+            }
+            "photo_full_req" -> {
+                val id = payload.get("id")?.asString ?: return
+                Thread {
+                    val full = MediaAndFileHelper.readFullPhoto(this, id)
+                    if (full != null) {
+                        ConnectSocketClient.send("photo_full", full)
+                    } else {
+                        ConnectSocketClient.send(
+                            "action_ack",
+                            mapOf("action" to "photo_full", "success" to false, "error" to "Could not read photo")
+                        )
+                    }
+                }.start()
+            }
+            "file_send" -> {
+                val name = payload.get("name")?.asString ?: "file"
+                val mimeType = payload.get("mimeType")?.asString ?: "application/octet-stream"
+                val data = payload.get("data")?.asString ?: return
+                Thread {
+                    val (ok, msg) = MediaAndFileHelper.saveIncomingFile(this, name, mimeType, data)
+                    ConnectSocketClient.send(
+                        "action_ack",
+                        mapOf("action" to "file_send", "success" to ok, "message" to msg, "error" to if (ok) null else msg)
+                    )
+                }.start()
+            }
         }
     }
 

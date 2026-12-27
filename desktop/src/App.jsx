@@ -9,6 +9,7 @@ import {
   Copy,
   Delete,
   Download,
+  Image as ImageIcon,
   LayoutDashboard,
   MessageSquare,
   Mic,
@@ -31,8 +32,10 @@ import {
   Smartphone,
   Sparkles,
   Trash2,
+  Upload,
   Volume1,
   Volume2,
+  X,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import H264ScreenCanvas from './H264ScreenCanvas.jsx';
@@ -158,6 +161,7 @@ function formatDuration(sec) {
 const TABS = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'messages', label: 'Messages', icon: MessageSquare },
+  { id: 'photos', label: 'Photos & Files', icon: ImageIcon },
   { id: 'notifications', label: 'Notifications', icon: Bell },
   { id: 'calls', label: 'Calls & Dialer', icon: Phone },
   { id: 'screen', label: 'Screen Control', icon: MonitorSmartphone },
@@ -228,6 +232,14 @@ export default function App() {
   const [phoneRinging, setPhoneRinging] = useState(false);
   const [clipText, setClipText] = useState('');
   const [pairRequest, setPairRequest] = useState(null); // { requestId, deviceName, remoteIp }
+
+  // Remote Photos Gallery & File Transfer (100% screen-OFF)
+  const [photos, setPhotos] = useState([]);
+  const [photosTotal, setPhotosTotal] = useState(0);
+  const [photosHasMore, setPhotosHasMore] = useState(false);
+  const [photosPermOk, setPhotosPermOk] = useState(true);
+  const [photosLoading, setPhotosLoading] = useState(false);
+  const [activePhoto, setActivePhoto] = useState(null); // { id, name, mimeType, thumb, data?, loading? }
 
   // Optional Pro Screen-Off Mode (scrcpy -S via Wireless Debugging / USB)
   const [tools, setTools] = useState({ adb: false, scrcpy: false });
@@ -408,9 +420,34 @@ export default function App() {
             notify(payload.success ? 'Reply sent!' : `Reply failed: ${payload.error || 'error'}`);
           } else if (payload.action === 'clipboard_set') {
             notify(payload.success ? 'Copied to phone clipboard!' : `Clipboard failed: ${payload.error || 'error'}`);
+          } else if (payload.action === 'file_send') {
+            notify(payload.success ? payload.message || 'File sent to phone!' : `File failed: ${payload.error || 'error'}`);
           } else if (!payload.success) {
             notify(`Action failed: ${payload.error || payload.action}`);
           }
+          break;
+        case 'photos_list':
+          setPhotosLoading(false);
+          setPhotosPermOk(payload.permissionGranted !== false);
+          setPhotosTotal(payload.total || 0);
+          setPhotosHasMore(Boolean(payload.hasMore));
+          if (Array.isArray(payload.items)) {
+            if ((payload.offset || 0) === 0) {
+              setPhotos(payload.items);
+            } else {
+              setPhotos((prev) => {
+                const seen = new Set(prev.map((p) => p.id));
+                return [...prev, ...payload.items.filter((p) => !seen.has(p.id))];
+              });
+            }
+          }
+          break;
+        case 'photo_full':
+          setActivePhoto((prev) =>
+            prev && prev.id === payload.id
+              ? { ...prev, data: payload.data, mimeType: payload.mimeType || prev.mimeType, name: payload.name || prev.name, loading: false }
+              : prev
+          );
           break;
         case 'find_phone_state':
           setPhoneRinging(Boolean(payload.ringing));
@@ -753,6 +790,51 @@ export default function App() {
       notify(`Declined ${req.deviceName}`);
     }
   };
+
+  const handleLoadPhotos = async (offset = 0) => {
+    if (!connected) {
+      notify('Connect your phone first');
+      return;
+    }
+    setPhotosLoading(true);
+    const res = await api?.sendCommand('photos_list_req', { limit: 24, offset });
+    if (res && !res.ok) {
+      setPhotosLoading(false);
+      notify(res.error);
+    }
+  };
+
+  const handleOpenPhoto = async (photo) => {
+    setActivePhoto({ ...photo, loading: true, data: null });
+    await api?.sendCommand('photo_full_req', { id: photo.id });
+  };
+
+  const handleSaveActivePhoto = async () => {
+    if (!activePhoto?.data || !api?.saveFile) return;
+    const res = await api.saveFile(activePhoto.name, activePhoto.data);
+    if (res?.ok) {
+      notify(`Saved to Downloads/${res.fileName}`);
+    } else {
+      notify(res?.error || 'Could not save photo');
+    }
+  };
+
+  const handleSendFileToPhone = async () => {
+    if (!api?.sendFileDialog) return;
+    const res = await api.sendFileDialog();
+    if (res?.canceled) return;
+    if (res?.ok) {
+      notify(`Sending ${res.name} to phone...`);
+    } else {
+      notify(res?.error || 'File send failed');
+    }
+  };
+
+  useEffect(() => {
+    if (tab === 'photos' && connected && photos.length === 0 && !photosLoading) {
+      handleLoadPhotos(0);
+    }
+  }, [tab, connected]);
 
   const handleToggleFindPhone = async () => {
     if (!connected) {
@@ -1417,6 +1499,105 @@ export default function App() {
           </div>
         )}
 
+        {tab === 'photos' && (
+          <div className="content scrollable">
+            <div className="card" style={{ marginBottom: 16 }}>
+              <div className="device-row" style={{ flexWrap: 'wrap', gap: 10 }}>
+                <div>
+                  <h3 style={{ fontSize: 15 }}>Phone Photos &amp; File Transfer</h3>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                    {connected
+                      ? `${photosTotal > 0 ? `${photosTotal} photos on phone · ` : ''}Works with phone locked & screen OFF`
+                      : 'Connect your phone to browse photos or send files'}
+                  </div>
+                </div>
+                <div className="row-sm" style={{ flexWrap: 'wrap' }}>
+                  <button
+                    className="btn btn-sm"
+                    onClick={() => handleLoadPhotos(0)}
+                    disabled={!connected || photosLoading}
+                  >
+                    <RefreshCw size={13} /> {photosLoading ? 'Loading...' : 'Refresh'}
+                  </button>
+                  <button
+                    className="btn btn-sm"
+                    onClick={() => api?.sendCommand('clipboard_get', {})}
+                    disabled={!connected}
+                  >
+                    <Copy size={13} /> Pull Clipboard
+                  </button>
+                  <button
+                    className="btn btn-primary btn-sm"
+                    onClick={handleSendFileToPhone}
+                    disabled={!connected}
+                  >
+                    <Upload size={13} /> Send File to Phone
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {!photosPermOk ? (
+              <div className="empty-state" style={{ height: 'auto', padding: 48 }}>
+                <ImageIcon size={32} />
+                <h3>Photos Permission Needed</h3>
+                <p style={{ fontSize: 13, maxWidth: 360 }}>
+                  Open <strong>DroidLink</strong> on your phone and tap <strong>SMS, Call &amp; Camera</strong> inside <strong>SETUP</strong> to allow reading photos.
+                </p>
+                <button className="btn btn-primary btn-sm" onClick={() => handleLoadPhotos(0)}>
+                  Retry
+                </button>
+              </div>
+            ) : photos.length === 0 ? (
+              <div className="empty-state" style={{ height: 'auto', padding: 48 }}>
+                <ImageIcon size={32} />
+                <h3>{photosLoading ? 'Loading photos from phone...' : 'No photos loaded yet'}</h3>
+                <p style={{ fontSize: 13 }}>
+                  {connected ? 'Click Refresh to pull recent photos from your phone.' : 'Connect your phone over Wi-Fi or Tailscale first.'}
+                </p>
+              </div>
+            ) : (
+              <>
+                <div className="photo-grid">
+                  {photos.map((p) => (
+                    <button
+                      key={p.id}
+                      className="photo-tile"
+                      onClick={() => handleOpenPhoto(p)}
+                      title={p.name}
+                    >
+                      {p.thumb ? (
+                        <img
+                          src={`data:image/jpeg;base64,${p.thumb}`}
+                          alt={p.name}
+                          className="photo-thumb"
+                          loading="lazy"
+                        />
+                      ) : (
+                        <div className="photo-thumb-fallback">
+                          <ImageIcon size={22} />
+                        </div>
+                      )}
+                      <span className="photo-caption">{p.name}</span>
+                    </button>
+                  ))}
+                </div>
+                {photosHasMore && (
+                  <div style={{ display: 'flex', justifyContent: 'center', marginTop: 18 }}>
+                    <button
+                      className="btn"
+                      onClick={() => handleLoadPhotos(photos.length)}
+                      disabled={photosLoading}
+                    >
+                      {photosLoading ? 'Loading more...' : `Load More (${photosTotal - photos.length} remaining)`}
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
         {tab === 'notifications' && (
           <div className="content scrollable">
             {mediaState.active && (
@@ -2005,6 +2186,45 @@ export default function App() {
               <button className="btn btn-danger" style={{ flex: 1 }} onClick={() => handleRespondPair(false)}>
                 Decline
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {activePhoto && (
+        <div className="modal-backdrop" onClick={() => setActivePhoto(null)}>
+          <div className="photo-lightbox" onClick={(e) => e.stopPropagation()}>
+            <div className="device-row" style={{ width: '100%' }}>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontWeight: 700, fontSize: 14 }} className="dash-preview">{activePhoto.name}</div>
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                  {activePhoto.width && activePhoto.height ? `${activePhoto.width}×${activePhoto.height} · ` : ''}
+                  {activePhoto.size ? `${Math.max(1, Math.round(activePhoto.size / 1024))} KB` : 'Photo'}
+                </div>
+              </div>
+              <div className="row-sm">
+                <button
+                  className="btn btn-primary btn-sm"
+                  disabled={!activePhoto.data}
+                  onClick={handleSaveActivePhoto}
+                >
+                  <Download size={13} /> {activePhoto.loading ? 'Loading full...' : 'Save to Downloads'}
+                </button>
+                <button className="btn btn-sm" onClick={() => setActivePhoto(null)}>
+                  <X size={14} />
+                </button>
+              </div>
+            </div>
+            <div className="photo-lightbox-stage">
+              <img
+                src={
+                  activePhoto.data
+                    ? `data:${activePhoto.mimeType || 'image/jpeg'};base64,${activePhoto.data}`
+                    : `data:image/jpeg;base64,${activePhoto.thumb}`
+                }
+                alt={activePhoto.name}
+                className="photo-lightbox-img"
+              />
             </div>
           </div>
         </div>

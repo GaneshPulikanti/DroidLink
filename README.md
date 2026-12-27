@@ -21,11 +21,15 @@ npm run dev
 ```
 
 You can click **Try Demo Mode** in the bottom-left sidebar to immediately test:
-- SMS conversations & **1-click OTP Copy**
-- Live notifications feed
-- Incoming/active call banner & SIM dialer
-- QR Pairing code, **Upload QR Image**, **Save QR PNG** & token regeneration
-- Native **Hardware H.264 Screen Mirror** (`MediaProjection` → WebCodecs, **no Developer Options required**)
+- **Dashboard** overview (battery, recent SMS, calls, notifications & Now Playing)
+- **Messages** with phone contacts search, **1-click OTP Copy**, and **SIM 1 / SIM 2** SMS sending
+- **Photos & Files** gallery (thumbnails, full-res preview, Save to Downloads) + **Send File to Phone** + **Clipboard Sync**
+- **Notifications** with expandable full emails (`▾`), email OTP copy & inline **Quick-Reply** (`RemoteInput`)
+- **Now Playing** layered music player with real album cover art, live seek scrubber & volume controls
+- **Calls & Dialer** with incoming/active call banner, Dual-SIM picker & Dialer audio route controls
+- **Screen Control** — dual-mode: **Standard (Hardware H.264 + App Audio, no Developer Options)** and **Pro Screen-Off (`scrcpy -S`)**
+- **Find My Phone** (rings loud even on Silent/Vibrate)
+- **Auto Wi-Fi Discovery** (UDP `8766` + 1-tap approval + DHCP auto-reconnect) + **QR Pairing / Upload QR Image / Save QR PNG** + **Tailscale** fallback
 
 ## 2. Offline & Remote Access
 

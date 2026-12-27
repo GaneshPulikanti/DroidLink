@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, ipcMain, Notification, clipboard } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, Notification, clipboard } = require('electron');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -242,6 +242,70 @@ app.whenReady().then(() => {
 
   ipcMain.handle('connect:respond-pair', (_evt, { requestId, allow }) => {
     return wsServer.respondToPairRequest(requestId, Boolean(allow));
+  });
+
+  ipcMain.handle('connect:save-file', (_evt, { name, base64 }) => {
+    try {
+      const safeName = path
+        .basename(String(name || `droidlink_${Date.now()}.jpg`))
+        .replace(/[^a-zA-Z0-9._()\- ]/g, '_');
+      const downloadsDir = app.getPath('downloads');
+      const ext = path.extname(safeName);
+      const base = path.basename(safeName, ext);
+      let dest = path.join(downloadsDir, safeName);
+      let i = 1;
+      while (fs.existsSync(dest)) {
+        dest = path.join(downloadsDir, `${base} (${i})${ext}`);
+        i += 1;
+      }
+      fs.writeFileSync(dest, Buffer.from(String(base64 || ''), 'base64'));
+      return { ok: true, path: dest, fileName: path.basename(dest) };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('connect:send-file-dialog', async () => {
+    if (!wsServer.client || wsServer.client.readyState !== 1) {
+      return { ok: false, error: 'Phone is not connected' };
+    }
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Send File to Android Phone',
+      properties: ['openFile'],
+    });
+    if (result.canceled || !result.filePaths.length) {
+      return { ok: false, canceled: true };
+    }
+    const filePath = result.filePaths[0];
+    try {
+      const stat = fs.statSync(filePath);
+      if (stat.size > 14 * 1024 * 1024) {
+        return { ok: false, error: 'File too large (max 14 MB per transfer)' };
+      }
+      const data = fs.readFileSync(filePath).toString('base64');
+      const name = path.basename(filePath);
+      const ext = path.extname(name).toLowerCase();
+      const mimeMap = {
+        '.jpg': 'image/jpeg',
+        '.jpeg': 'image/jpeg',
+        '.png': 'image/png',
+        '.webp': 'image/webp',
+        '.gif': 'image/gif',
+        '.pdf': 'application/pdf',
+        '.txt': 'text/plain',
+        '.zip': 'application/zip',
+        '.mp3': 'audio/mpeg',
+        '.mp4': 'video/mp4',
+      };
+      wsServer.send('file_send', {
+        name,
+        mimeType: mimeMap[ext] || 'application/octet-stream',
+        data,
+      });
+      return { ok: true, name, size: stat.size };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
   });
 
   ipcMain.handle('connect:check-tools', () => {
