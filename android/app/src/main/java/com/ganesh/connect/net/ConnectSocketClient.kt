@@ -52,6 +52,7 @@ object ConnectSocketClient {
     private const val TAG = "DroidLinkSocket"
     private val client = OkHttpClient.Builder()
         .socketFactory(NoDelaySocketFactory())
+        .connectTimeout(3, TimeUnit.SECONDS)
         // Disable aggressive RFC-6455 ping timeout — app-level heartbeat in wsServer.cjs
         // keeps the bridge alive without killing active H.264 video bursts.
         .pingInterval(0, TimeUnit.SECONDS)
@@ -62,6 +63,8 @@ object ConnectSocketClient {
     private var reconnectRunnable: Runnable? = null
     @Volatile
     private var webSocket: WebSocket? = null
+    @Volatile
+    private var socketSeq: Long = 0L
     private var activeConfig: PairingConfig? = null
     private var manualDisconnect = false
     @Volatile
@@ -254,7 +257,7 @@ object ConnectSocketClient {
     fun claimByPairCode(
         rawCode: String,
         preferredRelayUrl: String = "",
-        onApproved: (PairingConfig) -> Unit,
+        onApproved: (config: PairingConfig, viaRelay: Boolean) -> Unit,
         onError: (String) -> Unit
     ) {
         val code = rawCode.filter { it.isDigit() }
@@ -302,7 +305,7 @@ object ConnectSocketClient {
                                 val cfg = parseApprovedConfig(payload, fallbackHost = mac.host, fallbackPort = mac.port, fallbackName = mac.name)
                                 try { ws.close(1000, "Paired") } catch (_: Exception) {}
                                 latch.countDown()
-                                handler.post { onApproved(cfg) }
+                                handler.post { onApproved(cfg, false) }
                             } else if (type == "pair_rejected" && lanHandled.compareAndSet(false, true)) {
                                 rejectedMsg = payload.get("reason")?.asString ?: "Invalid pair code"
                                 try { ws.close(1000, "Rejected") } catch (_: Exception) {}
@@ -374,7 +377,7 @@ object ConnectSocketClient {
                             val cfg = parseApprovedConfig(payload, fallbackHost = "", fallbackPort = 8765, fallbackName = "Mac Desktop")
                             try { ws.close(1000, "Paired") } catch (_: Exception) {}
                             relayLatch.countDown()
-                            handler.post { onApproved(cfg) }
+                            handler.post { onApproved(cfg, true) }
                         } else if (type == "pair_rejected" && handled.compareAndSet(false, true)) {
                             relayError = payload.get("reason")?.asString ?: "Invalid or expired pair code"
                             try { ws.close(1000, "Rejected") } catch (_: Exception) {}
@@ -422,9 +425,9 @@ object ConnectSocketClient {
         if (fallbackHost.isNotBlank() && fallbackHost != host && !alts.contains(fallbackHost)) {
             alts.add(0, fallbackHost)
         }
-        val relayUrl = payload.get("relayUrl")?.asString.orEmpty().trim()
+        val relayUrl = payload.get("relayUrl")?.asString.orEmpty().trim().ifBlank { DEFAULT_PAIR_RELAY_URL }
         return PairingConfig(
-            host = host,
+            host = host.ifBlank { "127.0.0.1" },
             port = port,
             token = token,
             name = name,
@@ -448,17 +451,19 @@ object ConnectSocketClient {
         }
     }
 
-    private fun buildCandidates(cfg: PairingConfig): List<String> = buildList {
-        add(cfg.host.trim())
+    private fun buildCandidates(cfg: PairingConfig, preferRelay: Boolean = false): List<String> = buildList {
+        val relay = normalizeRelayUrl(cfg.relayUrl.orEmpty())
+        if (preferRelay && relay.isNotBlank()) add(relay)
+        val mainHost = cfg.host.trim()
+        if (mainHost.isNotBlank() && !contains(mainHost)) add(mainHost)
         cfg.altHosts.forEach { alt ->
             val trimmed = alt.trim()
             if (trimmed.isNotBlank() && !contains(trimmed)) add(trimmed)
         }
-        val relay = normalizeRelayUrl(cfg.relayUrl.orEmpty())
         if (relay.isNotBlank() && !contains(relay)) add(relay)
     }
 
-    fun connect(config: PairingConfig) {
+    fun connect(config: PairingConfig, force: Boolean = false, preferRelay: Boolean = false) {
         val cur = activeConfig
         val sameEndpoint = cur != null &&
             cur.host == config.host &&
@@ -466,20 +471,25 @@ object ConnectSocketClient {
             cur.token == config.token &&
             cur.relayUrl == config.relayUrl
         // Avoid tearing down an already healthy OR in-flight connection to the exact same Mac
-        if ((isConnected || isConnecting) && sameEndpoint && webSocket != null) {
+        if (!force && (isConnected || isConnecting) && sameEndpoint && webSocket != null) {
             if (isConnected) updateStatus(true, statusText)
             return
         }
         cancelReconnect()
         activeConfig = config
-        hostCandidates = buildCandidates(config)
+        hostCandidates = buildCandidates(config, preferRelay = preferRelay)
         hostIndex = 0
         manualDisconnect = false
+        if (hostCandidates.isEmpty()) {
+            updateStatus(false, "No Mac address or relay configured")
+            return
+        }
         openSocket(config, hostCandidates[0])
     }
 
     private fun openSocket(config: PairingConfig, targetHost: String) {
         cancelReconnect()
+        val mySeq = ++socketSeq
         val prev = webSocket
         webSocket = null
         try {
@@ -502,7 +512,7 @@ object ConnectSocketClient {
         }
 
         val label = if (isRelay) {
-            "E2EE Relay"
+            "Remote Relay"
         } else if (hostCandidates.size > 1) {
             "$targetHost (${hostIndex + 1}/${hostCandidates.size})"
         } else {
@@ -513,7 +523,7 @@ object ConnectSocketClient {
         val request = Request.Builder().url(url).build()
         val socket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
-                if (ws !== webSocket) return
+                if (mySeq != socketSeq) return
                 val authPayload = mapOf(
                     "token" to config.token,
                     "deviceId" to deviceId,
@@ -527,7 +537,7 @@ object ConnectSocketClient {
             }
 
             override fun onMessage(ws: WebSocket, text: String) {
-                if (ws !== webSocket) return
+                if (mySeq != socketSeq) return
                 try {
                     val k = relayKey
                     val rawJson = if (isRelay && k != null) {
@@ -549,8 +559,7 @@ object ConnectSocketClient {
                             cancelReconnect()
                             val dName = payload.get("desktopName")?.asString?.trim().orEmpty()
                             val finalName = dName.ifBlank { config.name }
-                            val via = if (isRelay) " (E2EE Relay)" else ""
-                            // ALWAYS mark connected first (previously notifyDesktopNameChanged gated on isConnected!)
+                            val via = if (isRelay) " (Remote)" else ""
                             updateStatus(true, "Connected to $finalName$via")
                             if (dName.isNotBlank()) {
                                 notifyDesktopNameChanged(dName)
@@ -560,7 +569,7 @@ object ConnectSocketClient {
                             isConnecting = false
                             manualDisconnect = true
                             cancelReconnect()
-                            updateStatus(false, "Auth failed — re-scan QR code")
+                            updateStatus(false, "Auth failed — re-scan QR or re-enter code")
                         }
                         "ping" -> send("pong", emptyMap<String, Any>())
                         else -> onCommand?.invoke(type, payload)
@@ -571,8 +580,7 @@ object ConnectSocketClient {
             }
 
             override fun onClosed(ws: WebSocket, code: Int, reason: String) {
-                // Ignore callbacks from old/cancelled/replaced sockets!
-                if (ws !== webSocket) {
+                if (mySeq != socketSeq) {
                     Log.d(TAG, "Ignoring stale onClosed code=$code reason=$reason")
                     return
                 }
@@ -586,8 +594,7 @@ object ConnectSocketClient {
             }
 
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
-                // Ignore callbacks from old/cancelled/replaced sockets!
-                if (ws !== webSocket) {
+                if (mySeq != socketSeq) {
                     Log.d(TAG, "Ignoring stale onFailure: ${t.message}")
                     return
                 }
@@ -610,9 +617,11 @@ object ConnectSocketClient {
         if (manualDisconnect) return
         val cfg = activeConfig ?: return
         if (hostCandidates.isEmpty()) return
-        // Automatically cycle between Wi-Fi and Tailscale IPs when roaming home <-> away
         hostIndex = (hostIndex + 1) % hostCandidates.size
         val nextHost = hostCandidates[hostIndex]
+        val nextIsRelay = nextHost.startsWith("ws://", ignoreCase = true) || nextHost.startsWith("wss://", ignoreCase = true)
+        // Jump straight to the next candidate fast when failing over from LAN -> Remote Relay
+        val delayMs = if (nextIsRelay) 400L else 2000L
         cancelReconnect()
         val runnable = Runnable {
             reconnectRunnable = null
@@ -621,7 +630,7 @@ object ConnectSocketClient {
             }
         }
         reconnectRunnable = runnable
-        handler.postDelayed(runnable, 4000)
+        handler.postDelayed(runnable, delayMs)
     }
 
     fun send(type: String, payload: Any) {

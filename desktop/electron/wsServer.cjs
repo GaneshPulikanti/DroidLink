@@ -430,7 +430,13 @@ class ConnectWSServer {
           return;
         }
 
-        if (msg.type === 'pong') return;
+        if (msg.type === 'pong') {
+          const entry = this.clients.get(boundDeviceId);
+          if (entry) entry.lastSeenAt = Date.now();
+          return;
+        }
+        const entry = this.clients.get(boundDeviceId);
+        if (entry) entry.lastSeenAt = Date.now();
         this.handleDeviceMessage(boundDeviceId, msg);
       });
 
@@ -471,9 +477,18 @@ class ConnectWSServer {
     if (rawMsg.type === 'auth') {
       const id = computeDeviceId(rawMsg.payload, 'relay');
       const existing = this.clients.get(id);
-      // Prefer direct LAN if this exact device already has a live LAN socket
-      if (existing && existing.transport === 'lan' && existing.socket?.readyState === 1) {
+      // Only prefer LAN if the LAN socket has genuinely been active in the last 12s!
+      // Otherwise (phone switched Wi-Fi -> 5G), close the dead LAN socket and accept Relay immediately.
+      const lanAliveRecently =
+        existing &&
+        existing.transport === 'lan' &&
+        existing.socket?.readyState === 1 &&
+        (Date.now() - (existing.lastSeenAt || 0) < 12000);
+      if (lanAliveRecently) {
         return;
+      }
+      if (existing?.socket) {
+        try { existing.socket.close(4002, 'Switched to Remote Relay'); } catch {}
       }
       const rawName = rawMsg.payload?.deviceName || 'Android Phone';
       const info = {
@@ -482,10 +497,10 @@ class ConnectWSServer {
         deviceName: this._displayNameFor(id, rawName),
         deviceModel: rawMsg.payload?.deviceModel || '',
         androidVersion: rawMsg.payload?.androidVersion || '',
-        remoteIp: 'E2EE Relay',
+        remoteIp: 'Remote',
         connectedAt: Date.now(),
       };
-      this.clients.set(id, { deviceId: id, sendFn, info, transport: 'relay' });
+      this.clients.set(id, { deviceId: id, sendFn, info, transport: 'relay', lastSeenAt: Date.now() });
       if (!this.activeDeviceId) this.activeDeviceId = id;
       sendFn({ type: 'auth_ok', timestamp: Date.now(), payload: { desktopName: this.desktopName } });
       sendFn({ type: 'request_sync', timestamp: Date.now(), payload: {} });
@@ -495,6 +510,8 @@ class ConnectWSServer {
 
     const id = deviceId || this.activeDeviceId;
     if (!id || !this.clients.has(id)) return;
+    const entry = this.clients.get(id);
+    if (entry) entry.lastSeenAt = Date.now();
     this.handleDeviceMessage(id, rawMsg);
   }
 
@@ -563,6 +580,7 @@ class ConnectWSServer {
       socket,
       info: fullInfo,
       transport: 'lan',
+      lastSeenAt: Date.now(),
     });
 
     if (!this.activeDeviceId || !this.clients.has(this.activeDeviceId)) {

@@ -543,7 +543,7 @@ export default function App() {
           setPairRequest(payload);
           break;
         case 'pair_code_used':
-          notify(`Paired ${payload.deviceName || 'phone'} via Pair Code (${payload.transport === 'relay' ? 'Remote' : 'Wi-Fi'})!`);
+          notify(`${payload.deviceName || 'Phone'} verified Pair Code — connecting (${payload.transport === 'relay' ? 'Remote' : 'Wi-Fi'})...`);
           break;
         default:
           break;

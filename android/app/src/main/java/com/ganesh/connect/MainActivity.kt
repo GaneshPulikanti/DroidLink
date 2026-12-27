@@ -498,8 +498,9 @@ private fun ConnectFoxApp(
                 token = cfg.token
                 desktopName = cfg.name
                 store.save(cfg)
+                ConnectSocketClient.connect(cfg, force = true)
                 onStartBridge()
-                feedback = "Linking to ${cfg.name}!"
+                feedback = "Linking to ${cfg.name}..."
                 activeTab = 0
             } else {
                 feedback = "That QR code isn't a DroidLink pairing code."
@@ -815,7 +816,7 @@ private fun ConnectFoxApp(
                                     ConnectSocketClient.claimByPairCode(
                                         rawCode = code,
                                         preferredRelayUrl = store.load()?.relayUrl.orEmpty(),
-                                        onApproved = { cfg ->
+                                        onApproved = { cfg, viaRelay ->
                                             pairingByCode = false
                                             pairCodeInput = ""
                                             host = cfg.host
@@ -823,8 +824,10 @@ private fun ConnectFoxApp(
                                             token = cfg.token
                                             desktopName = cfg.name
                                             store.save(cfg)
+                                            // Connect immediately via Relay when paired away from home Wi-Fi!
+                                            ConnectSocketClient.connect(cfg, force = true, preferRelay = viaRelay)
                                             onStartBridge()
-                                            feedback = "Linked to ${cfg.name}!"
+                                            feedback = if (viaRelay) "Connecting to ${cfg.name} (Remote)..." else "Connecting to ${cfg.name}..."
                                             activeTab = 0
                                         },
                                         onError = { err ->
