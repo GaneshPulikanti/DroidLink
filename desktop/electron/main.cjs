@@ -148,7 +148,9 @@ function setKeepAwakeState(enabled) {
 }
 
 function getTrayIcon() {
-  const iconPath = path.join(__dirname, '..', 'public', 'droidlink-logo.png');
+  const roundedPath = path.join(__dirname, '..', 'public', 'droidlink-tray-icon.png');
+  const fallbackPath = path.join(__dirname, '..', 'public', 'droidlink-logo.png');
+  const iconPath = fs.existsSync(roundedPath) ? roundedPath : fallbackPath;
   if (fs.existsSync(iconPath)) {
     const img = nativeImage.createFromPath(iconPath);
     if (!img.isEmpty()) {
@@ -227,7 +229,9 @@ function createTray() {
 }
 
 function createWindow({ showImmediately = true } = {}) {
-  const iconPath = path.join(__dirname, '..', 'public', 'droidlink-logo.png');
+  const dockIconPath = path.join(__dirname, '..', 'public', 'droidlink-dock-icon.png');
+  const fallbackIconPath = path.join(__dirname, '..', 'public', 'droidlink-logo.png');
+  const iconPath = fs.existsSync(dockIconPath) ? dockIconPath : fallbackIconPath;
   mainWindow = new BrowserWindow({
     width: 1200,
     height: 780,
@@ -245,7 +249,8 @@ function createWindow({ showImmediately = true } = {}) {
     },
   });
 
-  if (process.platform === 'darwin' && app.dock && fs.existsSync(iconPath)) {
+  // Only override the Dock icon during dev — packaged DroidLink.app uses its native rounded icon.icns!
+  if (process.platform === 'darwin' && !app.isPackaged && app.dock && fs.existsSync(iconPath)) {
     try {
       app.dock.setIcon(iconPath);
     } catch {
