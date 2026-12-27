@@ -217,6 +217,7 @@ private fun ConnectFoxApp(
     var macFilesError by remember { mutableStateOf("") }
     var macBatteryText by remember { mutableStateOf("") }
     var macDownloadText by remember { mutableStateOf("") }
+    var macSearchQuery by remember { mutableStateOf("") }
 
     var corePermsOk by remember { mutableStateOf(areCorePermissionsGranted(context)) }
     var notifAccessOk by remember { mutableStateOf(isNotifListenerEnabled(context)) }
@@ -493,22 +494,17 @@ private fun ConnectFoxApp(
         val savedCfg = store.load()
         val targetHost = ConnectSocketClient.connectedHost.ifBlank { savedCfg?.host.orEmpty() }
         val targetToken = ConnectSocketClient.currentConfig()?.token ?: savedCfg?.token.orEmpty()
-        if (targetHost.isBlank() || targetToken.isBlank()) {
+        val viaRelay = ConnectSocketClient.isUsingRelay()
+        if (!viaRelay && (targetHost.isBlank() || targetToken.isBlank())) {
             feedback = "Connect to your Mac first before sending files."
             return@rememberLauncherForActivityResult
         }
-        feedback = "Sending ${uris.size} file(s) to Mac..."
+        feedback = if (viaRelay) "Sending ${uris.size} file(s) via E2EE Relay..." else "Sending ${uris.size} file(s) to Mac..."
         scope.launch(Dispatchers.IO) {
             var okCount = 0
             var lastErr: String? = null
             for (uri in uris) {
-                val (ok, msg) = MediaAndFileHelper.uploadUriToMac(
-                    context = context,
-                    host = targetHost,
-                    port = 8767,
-                    token = targetToken,
-                    uri = uri
-                ) { transferId, name, transferred, total, done, err ->
+                val progressCb: (String, String, Long, Long, Boolean, String?) -> Unit = { transferId, name, transferred, total, done, err ->
                     ConnectSocketClient.send(
                         "file_progress",
                         buildMap {
@@ -520,6 +516,18 @@ private fun ConnectFoxApp(
                             put("done", done)
                             if (err != null) put("error", err)
                         }
+                    )
+                }
+                val (ok, msg) = if (viaRelay) {
+                    MediaAndFileHelper.uploadUriOverRelay(context, uri, progressCb)
+                } else {
+                    MediaAndFileHelper.uploadUriToMac(
+                        context = context,
+                        host = targetHost,
+                        port = 8767,
+                        token = targetToken,
+                        uri = uri,
+                        onProgress = progressCb
                     )
                 }
                 if (ok) okCount += 1 else lastErr = msg
@@ -1047,16 +1055,36 @@ private fun ConnectFoxApp(
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(bottom = 8.dp)
                         )
+                        if (macFileList.isNotEmpty()) {
+                            OutlinedTextField(
+                                value = macSearchQuery,
+                                onValueChange = { macSearchQuery = it },
+                                placeholder = { Text("Search files in this folder...", fontSize = 12.5.sp) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = FoxOrange,
+                                    unfocusedBorderColor = HollowLavender,
+                                    focusedTextColor = FoxInk,
+                                    unfocusedTextColor = FoxInk
+                                ),
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                            )
+                        }
+                        val filteredMacFiles = remember(macFileList, macSearchQuery) {
+                            val q = macSearchQuery.trim().lowercase()
+                            if (q.isEmpty()) macFileList else macFileList.filter { it.name.lowercase().contains(q) }
+                        }
                         if (macFilesError.isNotBlank()) {
                             Text(macFilesError, color = Color(0xFFB91C1C), fontSize = 12.5.sp)
                         } else if (!connected) {
                             Text("Pair & connect to browse your Mac's Desktop, Documents, and Downloads.", color = SubtleText, fontSize = 13.sp)
                         } else if (macFilesLoading) {
                             Text("Loading folders from $desktopName...", color = SubtleText, fontSize = 13.sp)
-                        } else if (macFileList.isEmpty()) {
-                            Text("Folder is empty.", color = SubtleText, fontSize = 13.sp)
+                        } else if (filteredMacFiles.isEmpty()) {
+                            Text(if (macSearchQuery.isBlank()) "Folder is empty." else "No matching files.", color = SubtleText, fontSize = 13.sp)
                         } else {
-                            macFileList.forEach { item ->
+                            filteredMacFiles.forEach { item ->
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1067,6 +1095,7 @@ private fun ConnectFoxApp(
                                             if (item.isDir) {
                                                 macFilesLoading = true
                                                 macFilesError = ""
+                                                macSearchQuery = ""
                                                 ConnectSocketClient.send("mac_files_list_req", mapOf("path" to item.path))
                                             } else {
                                                 macDownloadText = "Requesting ${item.name}..."
@@ -1080,7 +1109,7 @@ private fun ConnectFoxApp(
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                         modifier = Modifier.weight(1f)
                                     ) {
-                                        Text(if (item.isDir) "📁" else "📄", fontSize = 18.sp)
+                                        Text(macFileEmoji(item.name, item.isDir), fontSize = 18.sp)
                                         Column {
                                             Text(item.name, color = FoxInk, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                                             Text(
@@ -1466,4 +1495,19 @@ private fun formatMacBytes(bytes: Long): String = when {
     bytes >= 1024L * 1024L -> String.format("%.1f MB", bytes / (1024.0 * 1024.0))
     bytes >= 1024L -> "${bytes / 1024L} KB"
     else -> "$bytes B"
+}
+
+private fun macFileEmoji(name: String, isDir: Boolean): String {
+    if (isDir) return "📁"
+    val ext = name.substringAfterLast('.', "").lowercase()
+    return when (ext) {
+        "jpg", "jpeg", "png", "webp", "gif", "heic", "svg" -> "🖼️"
+        "mp4", "mov", "mkv", "avi", "webm", "m4v" -> "🎬"
+        "mp3", "m4a", "wav", "flac", "ogg" -> "🎵"
+        "pdf" -> "📕"
+        "zip", "tar", "gz", "rar", "7z" -> "🗜️"
+        "apk", "dmg", "exe", "pkg" -> "📦"
+        "kt", "java", "js", "jsx", "ts", "tsx", "py", "json", "html", "css", "md" -> "💻"
+        else -> "📄"
+    }
 }

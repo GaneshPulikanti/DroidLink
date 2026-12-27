@@ -246,6 +246,8 @@ object ConnectSocketClient {
 
     fun isActiveOrConnecting(): Boolean = isConnected || isConnecting
 
+    fun isUsingRelay(): Boolean = usingRelay
+
     private fun normalizeRelayUrl(raw: String): String {
         val trimmed = raw.trim().trimEnd('/')
         if (trimmed.isBlank()) return ""

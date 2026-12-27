@@ -907,6 +907,98 @@ object MediaAndFileHelper {
         }
     }
 
+    /**
+     * Streams a selected file from Phone -> Mac in AES-256-GCM encrypted 96 KB chunks
+     * over the E2EE Relay when away on 5G (no Tailscale needed, up to 30 MB per file).
+     */
+    fun uploadUriOverRelay(
+        context: Context,
+        uri: Uri,
+        onProgress: ((transferId: String, name: String, transferred: Long, total: Long, done: Boolean, error: String?) -> Unit)? = null
+    ): Pair<Boolean, String> {
+        val resolver = context.contentResolver
+        var displayName = "phone_file_${System.currentTimeMillis()}"
+        var size = -1L
+        try {
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val nIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (nIdx >= 0 && !c.isNull(nIdx)) displayName = c.getString(nIdx)
+                    val sIdx = c.getColumnIndex(OpenableColumns.SIZE)
+                    if (sIdx >= 0 && !c.isNull(sIdx)) size = c.getLong(sIdx)
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        val maxRelayBytes = 30L * 1024L * 1024L
+        if (size > maxRelayBytes) {
+            return false to "File > 30 MB — use Wi-Fi or Tailscale for huge files"
+        }
+
+        val safeName = sanitizeName(displayName)
+        val transferId = UUID.randomUUID().toString()
+        val mime = resolver.getType(uri) ?: guessMimeType(safeName)
+        val chunkSize = 96 * 1024
+        var transferred = 0L
+
+        return try {
+            val input = resolver.openInputStream(uri)
+                ?: throw IllegalStateException("Could not open selected file")
+            val total = if (size > 0) size else 0L
+            onProgress?.invoke(transferId, safeName, 0L, total, false, null)
+
+            input.use { src ->
+                val buf = ByteArray(chunkSize)
+                var index = 0
+                while (true) {
+                    val read = src.read(buf)
+                    if (read <= 0) {
+                        com.ganesh.connect.net.ConnectSocketClient.send(
+                            "phone_file_chunk",
+                            mapOf(
+                                "transferId" to transferId,
+                                "name" to safeName,
+                                "mimeType" to mime,
+                                "size" to maxOf(total, transferred),
+                                "index" to index,
+                                "data" to "",
+                                "done" to true
+                            )
+                        )
+                        break
+                    }
+                    transferred += read
+                    if (transferred > maxRelayBytes) {
+                        throw IllegalStateException("File exceeds 30 MB relay limit")
+                    }
+                    val b64 = Base64.encodeToString(buf, 0, read, Base64.NO_WRAP)
+                    com.ganesh.connect.net.ConnectSocketClient.send(
+                        "phone_file_chunk",
+                        mapOf(
+                            "transferId" to transferId,
+                            "name" to safeName,
+                            "mimeType" to mime,
+                            "size" to maxOf(total, transferred),
+                            "index" to index,
+                            "data" to b64,
+                            "done" to false
+                        )
+                    )
+                    onProgress?.invoke(transferId, safeName, transferred, maxOf(total, transferred), false, null)
+                    index += 1
+                    try { Thread.sleep(25L) } catch (_: InterruptedException) {}
+                }
+            }
+            onProgress?.invoke(transferId, safeName, transferred, maxOf(total, transferred), true, null)
+            true to safeName
+        } catch (e: Exception) {
+            val msg = e.message ?: "Relay upload failed"
+            onProgress?.invoke(transferId, safeName, transferred, maxOf(size, transferred), true, msg)
+            false to msg
+        }
+    }
+
     fun uploadPhotoToMac(
         context: Context,
         host: String,

@@ -1,60 +1,43 @@
-# DroidLink — Phone Link for Mac (and Windows) + Android
+# DroidLink
 
-A local-first, zero-cloud, zero-subscription bridge between your **Mac (or Windows)** and your **Android phone** (tested design for **Oppo F19 Pro / ColorOS** and newer Android versions).
+A local-first, **zero-cloud** Phone Link–style bridge for **macOS / Windows + Android**, built with Electron, React, Vite, Kotlin, and Jetpack Compose.
 
-## Folder Structure
+## Features
+- **Works 100% Offline** over local Wi-Fi or phone hotspot (zero internet needed).
+- **Multi-Phone Hub** — Connect 2+ Android phones simultaneously with a sidebar Phone Switcher (`LAN` / `Relay` badges).
+- **Built-in Zero-Knowledge E2EE Relay (`relay/`)** — Optional AES-256-GCM relay so your Mac and phones stay connected across **5G / any Wi-Fi worldwide** with **zero extra apps** (no Tailscale required). Local Wi-Fi always takes priority whenever both devices are home.
+- **SMS, OTPs & Contacts** — Live SMS inbox, one-click OTP copy, phone contact autocomplete, and Dual-SIM selection for both SMS and calls.
+- **SIM Calls & Audio Controls** — Place, answer, reject, and hang up calls remotely with Earpiece / Speaker / Bluetooth / Mute controls.
+- **Notifications & Quick Reply** — Expandable notifications (full email text + email OTP extraction) and inline Quick Reply via Android `RemoteInput`.
+- **Layered Music Player** — Static album cover art, live progress scrubber, play/pause/skip, and remote volume controls.
+- **Photos & Videos Galleries** — Fast 1600px EXIF-oriented HD previews with trackpad **pinch-zoom**, **Prev/Next arrows**, **infinite scroll**, multi-select batch downloads, and a built-in streaming **Video Player** with seeking.
+- **High-Speed File Sharing (Port `8767`)** — Raw binary streaming (multi-GB capable, drag-and-drop, live progress bars, `Show in Finder`), plus automatic **AES-256-GCM chunked relay transfer** when away on 5G.
+- **Phone Files Browser** — Browse `All Storage`, `Downloads`, `Documents`, `Videos`, and `Audio` remotely from your Mac.
+- **Remote Mac Files Browser (`⌘ Mac` tab)** — Browse Mac `Home`, `Desktop`, `Documents`, `Downloads`, `Pictures`, `Movies`, and `Music` from your phone, pull Mac clipboard, see Mac battery/charging, and toggle **`Keep Mac Awake`** mode.
+- **Dual-Mode Screen Control**
+  - **Standard Mode (No Developer Options):** Hardware H.264 mirroring (`MediaProjection` → WebCodecs) + live app audio + queued touch/long-press/trackpad scroll + **1-tap `Pause Touch Control (For Banking / UPI Apps)`**.
+  - **Pro Screen-Off Mode (`scrcpy -S`):** Physical OLED screen off with keyboard & passcode support via Wireless Debugging.
+- **Live Both-Device Location Map** — Interactive Leaflet + OpenStreetMap map with pins, accuracy rings, distance, Last Known Location, and `Find My Phone` alarm.
+- **Custom Device Renaming** — Rename your Mac and each connected phone with live sync across both apps.
 
-```text
-DroidLink/
-├── assets/          # Brand logo & shared media assets (droidlink-logo.png)
-├── shared/          # Shared JSON WebSocket protocol docs (PROTOCOL.md, protocol.json)
-├── desktop/         # Electron + React + Vite + ws desktop app (macOS & Windows)
-└── android/         # Kotlin + Jetpack Compose + OkHttp companion app (open in Android Studio)
-```
+## Repository Structure
+- `desktop/` — Electron + React + Vite app (macOS & Windows)
+- `android/` — Kotlin + Jetpack Compose companion app
+- `relay/` — Standalone stateless zero-knowledge E2EE WebSocket relay (deployable on Fly.io / Render / Railway)
 
-## 1. Run the Desktop App (Mac)
-
+## Running Locally
+### Desktop (Mac / Windows)
 ```bash
 cd desktop
 npm install
 npm run dev
 ```
 
-You can click **Try Demo Mode** in the bottom-left sidebar to immediately test:
-- **Dashboard** overview (battery, recent SMS, calls, notifications & Now Playing)
-- **Messages** with phone contacts search, **1-click OTP Copy**, and **SIM 1 / SIM 2** SMS sending
-- **Photos & Files** gallery (thumbnails, full-res preview, Save to Downloads) + **Send File to Phone** + **Clipboard Sync**
-- **Notifications** with expandable full emails (`▾`), email OTP copy & inline **Quick-Reply** (`RemoteInput`)
-- **Now Playing** layered music player with real album cover art, live seek scrubber & volume controls
-- **Calls & Dialer** with incoming/active call banner, Dual-SIM picker & Dialer audio route controls
-- **Screen Control** — dual-mode: **Standard (Hardware H.264 + App Audio, no Developer Options)** and **Pro Screen-Off (`scrcpy -S`)**
-- **Find My Phone** (rings loud even on Silent/Vibrate)
-- **Auto Wi-Fi Discovery** (UDP `8766` + 1-tap approval + DHCP auto-reconnect) + **QR Pairing / Upload QR Image / Save QR PNG** + **Tailscale** fallback
+### Android
+Open `android/` in Android Studio (JDK 17+) and run on your phone, or build via Gradle:
+```bash
+gradle -p android assembleDebug
+```
 
-## 2. Offline & Remote Access
-
-- **Local Wi-Fi / Phone Hotspot (100% offline):** No internet required — SMS, OTPs, calls, notifications, and live H.264 screen mirroring run directly over LAN (`ws://192.168.x.x:8765`).
-- **Anywhere (optional):** Install free **Tailscale** on both your Mac and Android to connect over mobile data or any remote Wi-Fi.
-
-## 3. Build & Install the Android App (Oppo F19 Pro / Android)
-
-1. Open **Android Studio** → **Open** → select the `android/` folder.
-2. Let Gradle sync (Android Studio uses its bundled JDK 17/21 automatically).
-3. Connect your phone via USB (or Wireless Debugging) and click **Run ▶** to install **DroidLink**.
-4. Inside the Android app, tap the 3 setup buttons:
-   1. **Grant SMS, Call & Camera Permissions**
-   2. **Enable Notification Access**
-   3. **Allow Background Activity (ColorOS)** — and lock the app in Recents so Oppo doesn't kill the connection.
-5. Tap **Scan Mac Pairing QR Code** and point your phone at the QR code in the Mac app!
-
-## Learning Map
-
-- **Protocol & JSON messaging:** [PROTOCOL.md](shared/PROTOCOL.md)
-- **WebSocket server + OTP parser + token auth:** `desktop/electron/wsServer.cjs`
-- **Electron security bridge (`contextBridge`):** `desktop/electron/preload.cjs` & `desktop/electron/main.cjs`
-- **React UI (state, effects, memoization, split layouts):** `desktop/src/App.jsx`
-- **Android WebSocket client:** `android/app/src/main/java/com/ganesh/connect/net/ConnectSocketClient.kt`
-- **Background service + SIM SMS/call control:** `android/app/src/main/java/com/ganesh/connect/service/ConnectForegroundService.kt`
-- **Jetpack Compose UI (React's twin on Android!):** `android/app/src/main/java/com/ganesh/connect/MainActivity.kt`
-- **Custom fox mascot & vertical QR scanner:** `android/app/src/main/java/com/ganesh/connect/ui/FoxMascot.kt` & `PortraitScanActivity.kt`
-- **Auto-start on boot:** `android/app/src/main/java/com/ganesh/connect/service/BootReceiver.kt`
+### Optional E2EE Relay (Different Networks / 5G)
+See [relay/README.md](relay/README.md).

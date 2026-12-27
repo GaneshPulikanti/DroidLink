@@ -17,6 +17,7 @@ let relayStatus = { connected: false, status: 'Off' };
 let keepAwakeId = null;
 let scrcpyProc = null;
 let lastRingingAlertAt = 0;
+const incomingRelayUploads = new Map(); // transferId -> { destPath, name, received, total }
 
 function getConfigPath() {
   return path.join(app.getPath('userData'), 'connect-config.json');
@@ -58,15 +59,22 @@ function saveConfig(config) {
 }
 
 function findBinary(name) {
-  const candidates = [
-    `/opt/homebrew/bin/${name}`,
-    `/usr/local/bin/${name}`,
-    `/usr/bin/${name}`,
-  ];
+  const candidates = process.platform === 'win32'
+    ? [
+        `${process.env.LOCALAPPDATA || ''}\\Microsoft\\WinGet\\Links\\${name}.exe`,
+        `${process.env.USERPROFILE || ''}\\scoop\\shims\\${name}.exe`,
+        `C:\\scrcpy\\${name}.exe`,
+        `C:\\platform-tools\\${name}.exe`,
+      ]
+    : [
+        `/opt/homebrew/bin/${name}`,
+        `/usr/local/bin/${name}`,
+        `/usr/bin/${name}`,
+      ];
   for (const c of candidates) {
-    if (fs.existsSync(c)) return c;
+    if (c && fs.existsSync(c)) return c;
   }
-  return name;
+  return process.platform === 'win32' ? `${name}.exe` : name;
 }
 
 function showNativeNotification({ title, body, otpCode }) {
@@ -90,7 +98,7 @@ function createWindow() {
     minWidth: 940,
     minHeight: 640,
     backgroundColor: '#EDE0FB',
-    titleBarStyle: 'hiddenInset',
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -298,6 +306,75 @@ app.whenReady().then(() => {
             }
           };
           sendNext();
+        }
+        return;
+      }
+
+      if (event.type === 'phone_file_chunk') {
+        const p = event.payload || {};
+        const transferId = String(p.transferId || '');
+        if (!transferId) return;
+        const saveDir = path.join(app.getPath('downloads'), 'DroidLink');
+        fs.mkdirSync(saveDir, { recursive: true });
+        try {
+          let entry = incomingRelayUploads.get(transferId);
+          if (!entry || p.index === 0) {
+            const safeName = path
+              .basename(String(p.name || `phone_${Date.now()}`))
+              .replace(/[^a-zA-Z0-9._()\- ]/g, '_')
+              .trim() || `phone_${Date.now()}`;
+            const ext = path.extname(safeName);
+            const base = path.basename(safeName, ext);
+            let dest = path.join(saveDir, safeName);
+            let i = 1;
+            while (fs.existsSync(dest)) {
+              dest = path.join(saveDir, `${base} (${i})${ext}`);
+              i += 1;
+            }
+            entry = { destPath: dest, name: path.basename(dest), received: 0, total: Number(p.size) || 0 };
+            incomingRelayUploads.set(transferId, entry);
+          }
+          if (p.data) {
+            const chunkBuf = Buffer.from(String(p.data), 'base64');
+            fs.appendFileSync(entry.destPath, chunkBuf);
+            entry.received += chunkBuf.length;
+          }
+          if (p.done) {
+            incomingRelayUploads.delete(transferId);
+            emitToRenderer('connect:file-progress', {
+              transferId,
+              name: entry.name,
+              direction: 'to_mac',
+              transferred: entry.received,
+              total: Math.max(entry.total, entry.received),
+              done: true,
+              savedPath: entry.destPath,
+            });
+          } else {
+            emitToRenderer('connect:file-progress', {
+              transferId,
+              name: entry.name,
+              direction: 'to_mac',
+              transferred: entry.received,
+              total: Math.max(entry.total, entry.received),
+              done: false,
+            });
+          }
+        } catch (err) {
+          const bad = incomingRelayUploads.get(transferId);
+          incomingRelayUploads.delete(transferId);
+          if (bad?.destPath && fs.existsSync(bad.destPath)) {
+            try { fs.unlinkSync(bad.destPath); } catch {}
+          }
+          emitToRenderer('connect:file-progress', {
+            transferId,
+            name: bad?.name || String(p.name || 'file'),
+            direction: 'to_mac',
+            transferred: bad?.received || 0,
+            total: Number(p.size) || 0,
+            done: true,
+            error: err.message,
+          });
         }
         return;
       }
