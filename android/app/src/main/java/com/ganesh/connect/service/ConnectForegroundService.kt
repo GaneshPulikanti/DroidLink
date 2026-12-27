@@ -32,10 +32,12 @@ import com.ganesh.connect.data.PairingStore
 import com.ganesh.connect.net.ConnectSocketClient
 import com.ganesh.connect.net.LanDiscovery
 import com.google.gson.JsonObject
+import java.util.concurrent.Executors
 
 class ConnectForegroundService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
+    private val transferPool = Executors.newFixedThreadPool(3)
     private var batteryTicker: Runnable? = null
     private var discoveryTicker: Runnable? = null
     private var discoveryRunning = false
@@ -202,13 +204,99 @@ class ConnectForegroundService : Service() {
                 val name = payload.get("name")?.asString ?: "file"
                 val mimeType = payload.get("mimeType")?.asString ?: "application/octet-stream"
                 val data = payload.get("data")?.asString ?: return
-                Thread {
+                transferPool.submit {
                     val (ok, msg) = MediaAndFileHelper.saveIncomingFile(this, name, mimeType, data)
                     ConnectSocketClient.send(
                         "action_ack",
                         mapOf("action" to "file_send", "success" to ok, "message" to msg, "error" to if (ok) null else msg)
                     )
-                }.start()
+                }
+            }
+            "file_offer" -> {
+                val transferId = payload.get("transferId")?.asString ?: return
+                val name = payload.get("name")?.asString ?: "file"
+                val mimeType = payload.get("mimeType")?.asString ?: "application/octet-stream"
+                val size = if (payload.has("size")) payload.get("size").asLong else 0L
+                val filePort = if (payload.has("port")) payload.get("port").asInt else 8767
+                val saved = PairingStore(this).load()
+                val host = ConnectSocketClient.connectedHost.ifBlank { saved?.host.orEmpty() }
+                val token = ConnectSocketClient.currentConfig()?.token ?: saved?.token.orEmpty()
+                if (host.isBlank() || token.isBlank()) return
+
+                transferPool.submit {
+                    val (ok, msg) = MediaAndFileHelper.downloadOfferedFile(
+                        context = this,
+                        host = host,
+                        port = filePort,
+                        token = token,
+                        transferId = transferId,
+                        rawName = name,
+                        mimeType = mimeType,
+                        expectedSize = size
+                    ) { transferred, total, done, err ->
+                        ConnectSocketClient.send(
+                            "file_progress",
+                            buildMap {
+                                put("transferId", transferId)
+                                put("name", name)
+                                put("direction", "to_phone")
+                                put("transferred", transferred)
+                                put("total", total)
+                                put("done", done)
+                                if (err != null) put("error", err)
+                            }
+                        )
+                    }
+                    ConnectSocketClient.send(
+                        "action_ack",
+                        mapOf(
+                            "action" to "file_send",
+                            "success" to ok,
+                            "message" to if (ok) msg else null,
+                            "error" to if (ok) null else msg
+                        )
+                    )
+                }
+            }
+            "photo_stream_req" -> {
+                val id = payload.get("id")?.asString ?: return
+                val filePort = if (payload.has("port")) payload.get("port").asInt else 8767
+                val saved = PairingStore(this).load()
+                val host = ConnectSocketClient.connectedHost.ifBlank { saved?.host.orEmpty() }
+                val token = ConnectSocketClient.currentConfig()?.token ?: saved?.token.orEmpty()
+                if (host.isBlank() || token.isBlank()) return
+
+                transferPool.submit {
+                    val (ok, msg) = MediaAndFileHelper.uploadPhotoToMac(
+                        context = this,
+                        host = host,
+                        port = filePort,
+                        token = token,
+                        idStr = id
+                    ) { transferId, name, transferred, total, done, err ->
+                        ConnectSocketClient.send(
+                            "file_progress",
+                            buildMap {
+                                put("transferId", transferId)
+                                put("name", name)
+                                put("direction", "to_mac")
+                                put("transferred", transferred)
+                                put("total", total)
+                                put("done", done)
+                                if (err != null) put("error", err)
+                            }
+                        )
+                    }
+                    ConnectSocketClient.send(
+                        "action_ack",
+                        mapOf(
+                            "action" to "photo_stream",
+                            "success" to ok,
+                            "message" to if (ok) "Saved to Downloads/DroidLink/$msg" else null,
+                            "error" to if (ok) null else msg
+                        )
+                    )
+                }
             }
         }
     }
@@ -684,6 +772,7 @@ class ConnectForegroundService : Service() {
             callCallback?.let { telephonyManager?.unregisterTelephonyCallback(it) }
         }
         FindMyPhoneHelper.stopRinging(this)
+        transferPool.shutdownNow()
         ConnectSocketClient.removeStatusListener(statusListener)
         ConnectSocketClient.disconnect()
         super.onDestroy()

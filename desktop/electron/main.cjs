@@ -1,13 +1,15 @@
-const { app, BrowserWindow, Menu, dialog, ipcMain, Notification, clipboard } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, Notification, clipboard, shell } = require('electron');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn, execFile } = require('node:child_process');
 const { ConnectWSServer, DEFAULT_PORT } = require('./wsServer.cjs');
+const { DroidLinkFileServer, FILE_PORT } = require('./fileServer.cjs');
 
 let mainWindow = null;
 let wsServer = null;
+let fileServer = null;
 let scrcpyProc = null;
 let lastRingingAlertAt = 0;
 
@@ -208,8 +210,53 @@ app.whenReady().then(() => {
   });
 
   wsServer.start();
+
+  fileServer = new DroidLinkFileServer({
+    getToken: () => config.token,
+    downloadsDir: app.getPath('downloads'),
+    onProgress: (progress) => {
+      emitToRenderer('connect:file-progress', progress);
+    },
+  });
+  fileServer.start();
+
   installAppMenu();
   createWindow();
+
+  function offerFilesToPhone(filePaths) {
+    if (!wsServer.client || wsServer.client.readyState !== 1) {
+      return { ok: false, error: 'Phone is not connected' };
+    }
+    const offered = [];
+    const errors = [];
+    for (const filePath of filePaths) {
+      try {
+        const offer = fileServer.registerOffer(filePath);
+        emitToRenderer('connect:file-progress', {
+          transferId: offer.transferId,
+          name: offer.name,
+          direction: 'to_phone',
+          transferred: 0,
+          total: offer.size,
+          done: false,
+        });
+        wsServer.send('file_offer', {
+          transferId: offer.transferId,
+          name: offer.name,
+          size: offer.size,
+          mimeType: offer.mimeType,
+          port: FILE_PORT,
+        });
+        offered.push({ transferId: offer.transferId, name: offer.name, size: offer.size });
+      } catch (err) {
+        errors.push(`${path.basename(String(filePath))}: ${err.message}`);
+      }
+    }
+    if (!offered.length) {
+      return { ok: false, error: errors[0] || 'No valid files selected' };
+    }
+    return { ok: true, files: offered, errors };
+  }
 
   // IPC Handlers — strictly scoped bridge between React UI and OS/WebSocket
   ipcMain.handle('connect:get-status', () => ({
@@ -217,6 +264,7 @@ app.whenReady().then(() => {
     clientInfo: wsServer.clientInfo,
     pairing: wsServer.getPairingInfo(),
     scrcpyRunning: Boolean(scrcpyProc),
+    filePort: FILE_PORT,
   }));
 
   ipcMain.handle('connect:rotate-token', () => {
@@ -270,42 +318,26 @@ app.whenReady().then(() => {
       return { ok: false, error: 'Phone is not connected' };
     }
     const result = await dialog.showOpenDialog(mainWindow, {
-      title: 'Send File to Android Phone',
-      properties: ['openFile'],
+      title: 'Send Files to Android Phone',
+      properties: ['openFile', 'multiSelections'],
     });
     if (result.canceled || !result.filePaths.length) {
       return { ok: false, canceled: true };
     }
-    const filePath = result.filePaths[0];
-    try {
-      const stat = fs.statSync(filePath);
-      if (stat.size > 14 * 1024 * 1024) {
-        return { ok: false, error: 'File too large (max 14 MB per transfer)' };
-      }
-      const data = fs.readFileSync(filePath).toString('base64');
-      const name = path.basename(filePath);
-      const ext = path.extname(name).toLowerCase();
-      const mimeMap = {
-        '.jpg': 'image/jpeg',
-        '.jpeg': 'image/jpeg',
-        '.png': 'image/png',
-        '.webp': 'image/webp',
-        '.gif': 'image/gif',
-        '.pdf': 'application/pdf',
-        '.txt': 'text/plain',
-        '.zip': 'application/zip',
-        '.mp3': 'audio/mpeg',
-        '.mp4': 'video/mp4',
-      };
-      wsServer.send('file_send', {
-        name,
-        mimeType: mimeMap[ext] || 'application/octet-stream',
-        data,
-      });
-      return { ok: true, name, size: stat.size };
-    } catch (err) {
-      return { ok: false, error: err.message };
-    }
+    return offerFilesToPhone(result.filePaths);
+  });
+
+  ipcMain.handle('connect:send-file-paths', (_evt, filePaths) => {
+    const paths = Array.isArray(filePaths) ? filePaths.filter((p) => typeof p === 'string' && p.length > 0) : [];
+    if (!paths.length) return { ok: false, error: 'No files dropped' };
+    return offerFilesToPhone(paths);
+  });
+
+  ipcMain.handle('connect:open-downloads', async () => {
+    const saveDir = path.join(app.getPath('downloads'), 'DroidLink');
+    fs.mkdirSync(saveDir, { recursive: true });
+    await shell.openPath(saveDir);
+    return { ok: true, path: saveDir };
   });
 
   ipcMain.handle('connect:check-tools', () => {
@@ -526,6 +558,7 @@ app.on('before-quit', () => {
       // ignore
     }
   }
+  if (fileServer) fileServer.stop();
   if (wsServer) wsServer.stop();
 });
 

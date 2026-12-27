@@ -71,8 +71,14 @@ object ConnectSocketClient {
         private set
 
     @Volatile
+    var connectedHost: String = ""
+        private set
+
+    @Volatile
     var statusText: String = "Disconnected"
         private set
+
+    fun currentConfig(): PairingConfig? = activeConfig
 
     private val statusListeners = CopyOnWriteArraySet<(connected: Boolean, text: String) -> Unit>()
     var onCommand: ((type: String, payload: JsonObject) -> Unit)? = null
@@ -133,6 +139,7 @@ object ConnectSocketClient {
                             if (!alts.contains(mac.host) && mac.host != host) alts.add(0, mac.host)
                             val cfg = PairingConfig(host = host, port = port, token = token, name = name, altHosts = alts)
                             activeConfig = cfg
+                            connectedHost = cfg.host
                             hostCandidates = listOf(cfg.host) + cfg.altHosts
                             hostIndex = 0
                             updateStatus(true, "Connected to $name")
@@ -198,6 +205,7 @@ object ConnectSocketClient {
         }
 
         isConnecting = true
+        connectedHost = targetHost
         val url = "ws://$targetHost:${config.port}"
         val label = if (hostCandidates.size > 1) "$targetHost (${hostIndex + 1}/${hostCandidates.size})" else targetHost
         updateStatus(false, "Connecting to $label...")

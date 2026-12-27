@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 // Safe, typed bridge exposed as window.connectAPI in React
 contextBridge.exposeInMainWorld('connectAPI', {
@@ -10,6 +10,15 @@ contextBridge.exposeInMainWorld('connectAPI', {
   respondPair: (requestId, allow) => ipcRenderer.invoke('connect:respond-pair', { requestId, allow }),
   saveFile: (name, base64) => ipcRenderer.invoke('connect:save-file', { name, base64 }),
   sendFileDialog: () => ipcRenderer.invoke('connect:send-file-dialog'),
+  sendFilePaths: (paths) => ipcRenderer.invoke('connect:send-file-paths', paths),
+  openDownloads: () => ipcRenderer.invoke('connect:open-downloads'),
+  getPathForFile: (file) => {
+    try {
+      return webUtils.getPathForFile(file);
+    } catch {
+      return file?.path || '';
+    }
+  },
   checkTools: () => ipcRenderer.invoke('connect:check-tools'),
   adbDiscover: () => ipcRenderer.invoke('connect:adb-discover'),
   adbPair: (endpoint, code) => ipcRenderer.invoke('connect:adb-pair', { endpoint, code }),
@@ -36,5 +45,10 @@ contextBridge.exposeInMainWorld('connectAPI', {
     const handler = (_evt, buf) => callback(buf);
     ipcRenderer.on('connect:video', handler);
     return () => ipcRenderer.removeListener('connect:video', handler);
+  },
+  onFileProgress: (callback) => {
+    const handler = (_evt, data) => callback(data);
+    ipcRenderer.on('connect:file-progress', handler);
+    return () => ipcRenderer.removeListener('connect:file-progress', handler);
   },
 });

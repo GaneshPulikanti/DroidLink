@@ -76,6 +76,7 @@ import com.ganesh.connect.net.ConnectSocketClient
 import com.ganesh.connect.net.DiscoveredMac
 import com.ganesh.connect.net.LanDiscovery
 import com.ganesh.connect.service.ConnectForegroundService
+import com.ganesh.connect.service.MediaAndFileHelper
 import com.ganesh.connect.service.RemoteControlAccessibilityService
 import com.ganesh.connect.service.ScreenMirrorService
 import com.ganesh.connect.ui.DroidLinkSplashOverlay
@@ -365,6 +366,54 @@ private fun ConnectFoxApp(
         )
     }
 
+    val sendFilesLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        val savedCfg = store.load()
+        val targetHost = ConnectSocketClient.connectedHost.ifBlank { savedCfg?.host.orEmpty() }
+        val targetToken = ConnectSocketClient.currentConfig()?.token ?: savedCfg?.token.orEmpty()
+        if (targetHost.isBlank() || targetToken.isBlank()) {
+            feedback = "Connect to your Mac first before sending files."
+            return@rememberLauncherForActivityResult
+        }
+        feedback = "Sending ${uris.size} file(s) to Mac..."
+        scope.launch(Dispatchers.IO) {
+            var okCount = 0
+            var lastErr: String? = null
+            for (uri in uris) {
+                val (ok, msg) = MediaAndFileHelper.uploadUriToMac(
+                    context = context,
+                    host = targetHost,
+                    port = 8767,
+                    token = targetToken,
+                    uri = uri
+                ) { transferId, name, transferred, total, done, err ->
+                    ConnectSocketClient.send(
+                        "file_progress",
+                        buildMap {
+                            put("transferId", transferId)
+                            put("name", name)
+                            put("direction", "to_mac")
+                            put("transferred", transferred)
+                            put("total", total)
+                            put("done", done)
+                            if (err != null) put("error", err)
+                        }
+                    )
+                }
+                if (ok) okCount += 1 else lastErr = msg
+            }
+            withContext(Dispatchers.Main) {
+                feedback = if (okCount == uris.size) {
+                    "Sent $okCount file(s) to Mac Downloads/DroidLink!"
+                } else {
+                    "Sent $okCount/${uris.size} file(s). ${lastErr ?: ""}".trim()
+                }
+            }
+        }
+    }
+
     val isConnecting = !connected && (
         status.startsWith("Connecting", ignoreCase = true) ||
             status.startsWith("Retrying", ignoreCase = true)
@@ -638,32 +687,54 @@ private fun ConnectFoxApp(
                         }
                         if (connected) {
                             Spacer(modifier = Modifier.height(12.dp))
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(40.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(if (mirrorActive) Color(0xFFFDE4E1) else Color(0xFFFFEFE3))
-                                    .border(
-                                        1.dp,
-                                        if (mirrorActive) Color(0xFFE7958A) else FoxOrange.copy(alpha = 0.45f),
-                                        RoundedCornerShape(14.dp)
-                                    )
-                                    .clickable {
-                                        if (mirrorActive) {
-                                            ScreenMirrorService.stop(context)
-                                        } else {
-                                            context.startActivity(ScreenCaptureRequestActivity.createIntent(context))
-                                        }
-                                    }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text(
-                                    text = if (mirrorActive) "Stop Screen Share" else "Share Screen to Mac",
-                                    color = if (mirrorActive) Color(0xFFA83324) else FoxOrange,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(40.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(if (mirrorActive) Color(0xFFFDE4E1) else Color(0xFFFFEFE3))
+                                        .border(
+                                            1.dp,
+                                            if (mirrorActive) Color(0xFFE7958A) else FoxOrange.copy(alpha = 0.45f),
+                                            RoundedCornerShape(14.dp)
+                                        )
+                                        .clickable {
+                                            if (mirrorActive) {
+                                                ScreenMirrorService.stop(context)
+                                            } else {
+                                                context.startActivity(ScreenCaptureRequestActivity.createIntent(context))
+                                            }
+                                        }
+                                ) {
+                                    Text(
+                                        text = if (mirrorActive) "Stop Share" else "Share Screen",
+                                        color = if (mirrorActive) Color(0xFFA83324) else FoxOrange,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(40.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color(0xFFEAF6EE))
+                                        .border(1.dp, Color(0xFF9AD0AE), RoundedCornerShape(14.dp))
+                                        .clickable { sendFilesLauncher.launch(arrayOf("*/*")) }
+                                ) {
+                                    Text(
+                                        text = "Send Files",
+                                        color = Color(0xFF287347),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                     }

@@ -9,6 +9,7 @@ import {
   Copy,
   Delete,
   Download,
+  FolderOpen,
   Image as ImageIcon,
   LayoutDashboard,
   MessageSquare,
@@ -158,6 +159,14 @@ function formatDuration(sec) {
   return m ? `${m}m ${s}s` : `${s}s`;
 }
 
+function formatBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n >= 1024 * 1024 * 1024) return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  if (n >= 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;
+  return `${n} B`;
+}
+
 const TABS = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'messages', label: 'Messages', icon: MessageSquare },
@@ -240,6 +249,9 @@ export default function App() {
   const [photosPermOk, setPhotosPermOk] = useState(true);
   const [photosLoading, setPhotosLoading] = useState(false);
   const [activePhoto, setActivePhoto] = useState(null); // { id, name, mimeType, thumb, data?, loading? }
+  const [transfers, setTransfers] = useState([]);
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const dragCounterRef = useRef(0);
 
   // Optional Pro Screen-Off Mode (scrcpy -S via Wireless Debugging / USB)
   const [tools, setTools] = useState({ adb: false, scrcpy: false });
@@ -259,6 +271,24 @@ export default function App() {
   const notify = useCallback((msg) => {
     setToast(msg);
     setTimeout(() => setToast((cur) => (cur === msg ? '' : cur)), 3200);
+  }, []);
+
+  const upsertTransfer = useCallback((update) => {
+    if (!update?.transferId) return;
+    setTransfers((prev) => {
+      const idx = prev.findIndex((t) => t.transferId === update.transferId);
+      const merged = {
+        ...(idx >= 0 ? prev[idx] : {}),
+        ...update,
+        updatedAt: Date.now(),
+      };
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = merged;
+        return next;
+      }
+      return [merged, ...prev].slice(0, 25);
+    });
   }, []);
 
   const handleMirrorMeta = useCallback((next) => {
@@ -332,6 +362,17 @@ export default function App() {
       ? api.onScrcpy((s) => {
         setScrcpyRunning(Boolean(s.running));
         if (s.error) notify(`scrcpy error: ${s.error}`);
+      })
+      : () => { };
+
+    const offFileProgress = api.onFileProgress
+      ? api.onFileProgress((p) => {
+        upsertTransfer(p);
+        if (p.done && p.error) {
+          notify(`Transfer failed (${p.name}): ${p.error}`);
+        } else if (p.done && p.direction === 'to_mac') {
+          notify(`Received ${p.name} in Downloads/DroidLink`);
+        }
       })
       : () => { };
 
@@ -422,9 +463,14 @@ export default function App() {
             notify(payload.success ? 'Copied to phone clipboard!' : `Clipboard failed: ${payload.error || 'error'}`);
           } else if (payload.action === 'file_send') {
             notify(payload.success ? payload.message || 'File sent to phone!' : `File failed: ${payload.error || 'error'}`);
+          } else if (payload.action === 'photo_stream') {
+            notify(payload.success ? payload.message || 'Photo saved to Downloads/DroidLink!' : `Photo failed: ${payload.error || 'error'}`);
           } else if (!payload.success) {
             notify(`Action failed: ${payload.error || payload.action}`);
           }
+          break;
+        case 'file_progress':
+          upsertTransfer(payload);
           break;
         case 'photos_list':
           setPhotosLoading(false);
@@ -494,9 +540,10 @@ export default function App() {
     return () => {
       offStatus();
       offScrcpy();
+      offFileProgress();
       offEvent();
     };
-  }, [api]);
+  }, [api, upsertTransfer]);
 
   const threads = useMemo(() => {
     const map = new Map();
@@ -824,9 +871,73 @@ export default function App() {
     const res = await api.sendFileDialog();
     if (res?.canceled) return;
     if (res?.ok) {
-      notify(`Sending ${res.name} to phone...`);
+      const count = res.files?.length || 1;
+      notify(count === 1 ? `Sending ${res.files[0].name}...` : `Sending ${count} files to phone...`);
+      if (res.errors?.length) notify(`Skipped: ${res.errors[0]}`);
     } else {
       notify(res?.error || 'File send failed');
+    }
+  };
+
+  const handleOpenDownloads = async () => {
+    await api?.openDownloads?.();
+  };
+
+  const handleStreamActivePhoto = async () => {
+    if (!activePhoto?.id || !connected) return;
+    const res = await api?.sendCommand('photo_stream_req', { id: activePhoto.id, port: 8767 });
+    notify(res?.ok ? `Streaming ${activePhoto.name} to Downloads/DroidLink...` : (res?.error || 'Could not stream photo'));
+  };
+
+  const handleDropZoneDragEnter = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragCounterRef.current += 1;
+    if (e.dataTransfer?.types?.includes('Files')) {
+      setIsDraggingFiles(true);
+    }
+  };
+
+  const handleDropZoneDragLeave = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragCounterRef.current -= 1;
+    if (dragCounterRef.current <= 0) {
+      dragCounterRef.current = 0;
+      setIsDraggingFiles(false);
+    }
+  };
+
+  const handleDropZoneDragOver = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
+  const handleDropZoneDrop = async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragCounterRef.current = 0;
+    setIsDraggingFiles(false);
+    if (!connected) {
+      notify('Connect your phone first');
+      return;
+    }
+    const droppedFiles = Array.from(e.dataTransfer?.files || []);
+    if (!droppedFiles.length) return;
+    const paths = droppedFiles
+      .map((f) => (api?.getPathForFile ? api.getPathForFile(f) : f.path))
+      .filter(Boolean);
+    if (!paths.length) {
+      notify('Could not read dropped file paths — use Send Files button.');
+      return;
+    }
+    const res = await api?.sendFilePaths?.(paths);
+    if (res?.ok) {
+      const count = res.files?.length || paths.length;
+      notify(count === 1 ? `Sending ${res.files[0].name}...` : `Sending ${count} files to phone...`);
+      if (res.errors?.length) notify(`Skipped: ${res.errors[0]}`);
+    } else {
+      notify(res?.error || 'File drop failed');
     }
   };
 
@@ -1500,15 +1611,31 @@ export default function App() {
         )}
 
         {tab === 'photos' && (
-          <div className="content scrollable">
+          <div
+            className={`content scrollable dropzone-wrap ${isDraggingFiles ? 'drag-active' : ''}`}
+            onDragEnter={handleDropZoneDragEnter}
+            onDragLeave={handleDropZoneDragLeave}
+            onDragOver={handleDropZoneDragOver}
+            onDrop={handleDropZoneDrop}
+          >
+            {isDraggingFiles && (
+              <div className="dropzone-overlay">
+                <Upload size={34} />
+                <div style={{ fontSize: 16, fontWeight: 700 }}>Drop files to send to your phone</div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                  Streams straight over Wi-Fi / Tailscale · No size limit · Works with screen OFF
+                </div>
+              </div>
+            )}
+
             <div className="card" style={{ marginBottom: 16 }}>
               <div className="device-row" style={{ flexWrap: 'wrap', gap: 10 }}>
                 <div>
-                  <h3 style={{ fontSize: 15 }}>Phone Photos &amp; File Transfer</h3>
+                  <h3 style={{ fontSize: 15 }}>Phone Photos &amp; High-Speed File Transfer</h3>
                   <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
                     {connected
-                      ? `${photosTotal > 0 ? `${photosTotal} photos on phone · ` : ''}Works with phone locked & screen OFF`
-                      : 'Connect your phone to browse photos or send files'}
+                      ? `${photosTotal > 0 ? `${photosTotal} photos on phone · ` : ''}Drag & drop multiple files here · No size limit · Works with screen OFF`
+                      : 'Connect your phone to browse photos or stream large files'}
                   </div>
                 </div>
                 <div className="row-sm" style={{ flexWrap: 'wrap' }}>
@@ -1518,6 +1645,13 @@ export default function App() {
                     disabled={!connected || photosLoading}
                   >
                     <RefreshCw size={13} /> {photosLoading ? 'Loading...' : 'Refresh'}
+                  </button>
+                  <button
+                    className="btn btn-sm"
+                    onClick={handleOpenDownloads}
+                    title="Open ~/Downloads/DroidLink"
+                  >
+                    <FolderOpen size={13} /> Open Folder
                   </button>
                   <button
                     className="btn btn-sm"
@@ -1531,11 +1665,65 @@ export default function App() {
                     onClick={handleSendFileToPhone}
                     disabled={!connected}
                   >
-                    <Upload size={13} /> Send File to Phone
+                    <Upload size={13} /> Send Files to Phone
                   </button>
                 </div>
               </div>
             </div>
+
+            {transfers.length > 0 && (
+              <div className="card stack-sm" style={{ marginBottom: 16 }}>
+                <div className="device-row">
+                  <h3 style={{ fontSize: 14 }}>Live Transfers</h3>
+                  <button
+                    className="btn btn-sm"
+                    onClick={() => setTransfers((prev) => prev.filter((t) => !t.done))}
+                  >
+                    Clear Finished
+                  </button>
+                </div>
+                <div className="transfer-list">
+                  {transfers.map((t) => {
+                    const total = Number(t.total) || 0;
+                    const doneBytes = Number(t.transferred) || 0;
+                    const pct = t.done && !t.error
+                      ? 100
+                      : total > 0
+                        ? Math.min(99, Math.round((doneBytes / total) * 100))
+                        : 0;
+                    return (
+                      <div key={t.transferId} className="transfer-row">
+                        <div className="device-row" style={{ gap: 8 }}>
+                          <div className="row-sm" style={{ minWidth: 0, flex: 1 }}>
+                            <span className={`transfer-dir ${t.direction === 'to_phone' ? 'out' : 'in'}`}>
+                              {t.direction === 'to_phone' ? 'Mac → Phone' : 'Phone → Mac'}
+                            </span>
+                            <span className="dash-preview" style={{ fontWeight: 600, fontSize: 13 }}>
+                              {t.name}
+                            </span>
+                          </div>
+                          <span style={{ fontSize: 11.5, color: t.error ? '#b91c1c' : 'var(--text-muted)', flexShrink: 0 }}>
+                            {t.error
+                              ? `Error: ${t.error}`
+                              : total > 0
+                                ? `${formatBytes(doneBytes)} / ${formatBytes(total)} · ${pct}%`
+                                : t.done
+                                  ? `${formatBytes(doneBytes)} · Done`
+                                  : formatBytes(doneBytes)}
+                          </span>
+                        </div>
+                        <div className="transfer-track">
+                          <div
+                            className={`transfer-fill ${t.error ? 'err' : t.done ? 'done' : ''}`}
+                            style={{ width: `${Math.max(t.done ? 100 : 2, pct)}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {!photosPermOk ? (
               <div className="empty-state" style={{ height: 'auto', padding: 48 }}>
@@ -2203,6 +2391,14 @@ export default function App() {
                 </div>
               </div>
               <div className="row-sm">
+                <button
+                  className="btn btn-sm"
+                  disabled={!connected}
+                  onClick={handleStreamActivePhoto}
+                  title="Stream full original file straight to ~/Downloads/DroidLink"
+                >
+                  <FolderOpen size={13} /> Stream Original
+                </button>
                 <button
                   className="btn btn-primary btn-sm"
                   disabled={!activePhoto.data}
