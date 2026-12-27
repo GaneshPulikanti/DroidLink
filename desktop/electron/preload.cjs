@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('connectAPI', {
   renameDevice: (deviceId, name) => ipcRenderer.invoke('connect:rename-device', { deviceId, name }),
   setRelayUrl: (url) => ipcRenderer.invoke('connect:set-relay-url', url),
   setKeepAwake: (enabled) => ipcRenderer.invoke('connect:set-keep-awake', enabled),
+  setLaunchAtLogin: (enabled) => ipcRenderer.invoke('connect:set-launch-at-login', enabled),
   setAllowMacFiles: (allowed) => ipcRenderer.invoke('connect:set-allow-mac-files', allowed),
   openPrivacySettings: () => ipcRenderer.invoke('connect:open-privacy-settings'),
   rotateToken: () => ipcRenderer.invoke('connect:rotate-token'),
@@ -68,5 +69,10 @@ contextBridge.exposeInMainWorld('connectAPI', {
     const handler = (_evt, data) => callback(data);
     ipcRenderer.on('connect:relay-status', handler);
     return () => ipcRenderer.removeListener('connect:relay-status', handler);
+  },
+  onSettingsChanged: (callback) => {
+    const handler = (_evt, data) => callback(data);
+    ipcRenderer.on('connect:settings-changed', handler);
+    return () => ipcRenderer.removeListener('connect:settings-changed', handler);
   },
 });

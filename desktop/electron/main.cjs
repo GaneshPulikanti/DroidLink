@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, dialog, ipcMain, Notification, clipboard, shell, powerSaveBlocker } = require('electron');
+const { app, BrowserWindow, Menu, Tray, nativeImage, dialog, ipcMain, Notification, clipboard, shell, powerSaveBlocker } = require('electron');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -10,6 +10,8 @@ const { RelayClient } = require('./relayClient.cjs');
 const { resolveSafeHomePath, listMacFolder, guessMime, createMacImagePreview, getMacBatteryInfo } = require('./macFiles.cjs');
 
 let mainWindow = null;
+let tray = null;
+let isQuitting = false;
 let wsServer = null;
 let fileServer = null;
 let relayClient = null;
@@ -17,7 +19,17 @@ let relayStatus = { connected: false, status: 'Off' };
 let keepAwakeId = null;
 let scrcpyProc = null;
 let lastRingingAlertAt = 0;
+let appConfig = null;
 const incomingRelayUploads = new Map(); // transferId -> { destPath, name, received, total }
+
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    showMainWindow();
+  });
+}
 
 function getConfigPath() {
   return path.join(app.getPath('userData'), 'connect-config.json');
@@ -34,6 +46,8 @@ function loadOrCreateConfig() {
         port: Number(raw.port) || DEFAULT_PORT,
         relayUrl: typeof raw.relayUrl === 'string' ? raw.relayUrl.trim() : '',
         allowRemoteFiles: raw.allowRemoteFiles !== false,
+        launchAtLogin: raw.launchAtLogin !== false,
+        minimizeToTray: raw.minimizeToTray !== false,
         deviceNames: raw.deviceNames && typeof raw.deviceNames === 'object' ? raw.deviceNames : {},
       };
     }
@@ -47,6 +61,8 @@ function loadOrCreateConfig() {
     port: DEFAULT_PORT,
     relayUrl: '',
     allowRemoteFiles: true,
+    launchAtLogin: true,
+    minimizeToTray: true,
     deviceNames: {},
   };
   saveConfig(config);
@@ -90,13 +106,133 @@ function showNativeNotification({ title, body, otpCode }) {
   n.show();
 }
 
-function createWindow() {
+function showMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow({ showImmediately: true });
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function applyLoginItemSetting(enabled) {
+  if (!app.isPackaged) {
+    return { ok: true, requiresPackaged: true, launchAtLogin: Boolean(enabled) };
+  }
+  try {
+    app.setLoginItemSettings({
+      openAtLogin: Boolean(enabled),
+      openAsHidden: true,
+      args: ['--hidden'],
+    });
+    return { ok: true, requiresPackaged: false, launchAtLogin: Boolean(enabled) };
+  } catch (err) {
+    return { ok: false, error: err.message, launchAtLogin: Boolean(enabled) };
+  }
+}
+
+function setKeepAwakeState(enabled) {
+  if (enabled) {
+    if (keepAwakeId === null) {
+      keepAwakeId = powerSaveBlocker.start('prevent-app-suspension');
+    }
+  } else if (keepAwakeId !== null) {
+    try { powerSaveBlocker.stop(keepAwakeId); } catch {}
+    keepAwakeId = null;
+  }
+  updateTrayMenu();
+  emitToRenderer('connect:settings-changed', { keepAwake: keepAwakeId !== null });
+  return keepAwakeId !== null;
+}
+
+function getTrayIcon() {
+  const iconPath = path.join(__dirname, '..', 'public', 'droidlink-logo.png');
+  if (fs.existsSync(iconPath)) {
+    const img = nativeImage.createFromPath(iconPath);
+    if (!img.isEmpty()) {
+      return img.resize({ width: 18, height: 18, quality: 'best' });
+    }
+  }
+  return nativeImage.createEmpty();
+}
+
+function updateTrayMenu() {
+  if (!tray) return;
+  const connected = wsServer ? wsServer.isConnected() : false;
+  const deviceCount = wsServer ? wsServer.listDevices().length : 0;
+  const statusLabel = connected
+    ? `Connected (${deviceCount} phone${deviceCount === 1 ? '' : 's'})`
+    : 'Waiting for phone…';
+  const relayLabel = relayStatus?.connected ? 'Remote: Online' : 'Remote: Off';
+
+  tray.setToolTip(`DroidLink — ${statusLabel}`);
+  const menu = Menu.buildFromTemplate([
+    { label: 'Open DroidLink', click: () => showMainWindow() },
+    { type: 'separator' },
+    { label: statusLabel, enabled: false },
+    { label: relayLabel, enabled: false },
+    { type: 'separator' },
+    {
+      label: 'Keep Mac Awake',
+      type: 'checkbox',
+      checked: keepAwakeId !== null,
+      click: (item) => {
+        setKeepAwakeState(item.checked);
+      },
+    },
+    {
+      label: 'Auto-Start at Login',
+      type: 'checkbox',
+      checked: appConfig ? appConfig.launchAtLogin !== false : true,
+      click: (item) => {
+        if (!appConfig) return;
+        appConfig.launchAtLogin = item.checked;
+        saveConfig(appConfig);
+        applyLoginItemSetting(appConfig.launchAtLogin);
+        updateTrayMenu();
+        emitToRenderer('connect:settings-changed', { launchAtLogin: appConfig.launchAtLogin });
+      },
+    },
+    {
+      label: 'Open Downloads/DroidLink',
+      click: () => {
+        const saveDir = path.join(app.getPath('downloads'), 'DroidLink');
+        fs.mkdirSync(saveDir, { recursive: true });
+        shell.openPath(saveDir);
+      },
+    },
+    { type: 'separator' },
+    {
+      label: 'Quit DroidLink',
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      },
+    },
+  ]);
+  tray.setContextMenu(menu);
+}
+
+function createTray() {
+  if (tray) return;
+  try {
+    tray = new Tray(getTrayIcon());
+    tray.on('double-click', () => showMainWindow());
+    updateTrayMenu();
+  } catch {
+    tray = null;
+  }
+}
+
+function createWindow({ showImmediately = true } = {}) {
   const iconPath = path.join(__dirname, '..', 'public', 'droidlink-logo.png');
   mainWindow = new BrowserWindow({
     width: 1200,
     height: 780,
     minWidth: 940,
     minHeight: 640,
+    show: showImmediately,
     backgroundColor: '#EDE0FB',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
@@ -116,11 +252,21 @@ function createWindow() {
     }
   }
 
-  if (process.env.NODE_ENV === 'development') {
+  const isDev = !app.isPackaged && process.env.NODE_ENV === 'development';
+  if (isDev) {
     mainWindow.loadURL('http://localhost:5173');
   } else {
     mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
   }
+
+  // Keep running quietly in Menu Bar when user clicks the red close button
+  mainWindow.on('close', (event) => {
+    const keepInTray = appConfig ? appConfig.minimizeToTray !== false : true;
+    if (!isQuitting && keepInTray) {
+      event.preventDefault();
+      mainWindow.hide();
+    }
+  });
 
   mainWindow.on('closed', () => {
     mainWindow = null;
@@ -171,7 +317,10 @@ function emitToRenderer(channel, data) {
 }
 
 app.whenReady().then(() => {
+  if (!gotSingleInstanceLock) return;
   const config = loadOrCreateConfig();
+  appConfig = config;
+  applyLoginItemSetting(config.launchAtLogin !== false);
 
   wsServer = new ConnectWSServer({
     token: config.token,
@@ -465,6 +614,7 @@ app.whenReady().then(() => {
       }
     },
     onStatusChange: (status) => {
+      updateTrayMenu();
       emitToRenderer('connect:status', status);
     },
   });
@@ -488,6 +638,7 @@ app.whenReady().then(() => {
     onPeerDisconnected: (deviceId) => wsServer.handleRelayDisconnect(deviceId),
     onStatus: (st) => {
       relayStatus = st;
+      updateTrayMenu();
       emitToRenderer('connect:relay-status', st);
     },
   });
@@ -496,7 +647,11 @@ app.whenReady().then(() => {
   }
 
   installAppMenu();
-  createWindow();
+  createTray();
+  const openedHidden =
+    process.argv.includes('--hidden') ||
+    (process.platform === 'darwin' && app.getLoginItemSettings().wasOpenedAsHidden);
+  createWindow({ showImmediately: !openedHidden });
 
   function offerFilesToPhone(filePaths) {
     if (!wsServer.client || wsServer.client.readyState !== 1) {
@@ -543,20 +698,24 @@ app.whenReady().then(() => {
     relayStatus,
     keepAwake: keepAwakeId !== null,
     allowRemoteFiles: config.allowRemoteFiles,
+    launchAtLogin: config.launchAtLogin !== false,
+    isPackaged: app.isPackaged,
     scrcpyRunning: Boolean(scrcpyProc),
     filePort: FILE_PORT,
   }));
 
   ipcMain.handle('connect:set-keep-awake', (_evt, enabled) => {
-    if (enabled) {
-      if (keepAwakeId === null) {
-        keepAwakeId = powerSaveBlocker.start('prevent-app-suspension');
-      }
-    } else if (keepAwakeId !== null) {
-      try { powerSaveBlocker.stop(keepAwakeId); } catch {}
-      keepAwakeId = null;
-    }
-    return { ok: true, keepAwake: keepAwakeId !== null };
+    const next = setKeepAwakeState(Boolean(enabled));
+    return { ok: true, keepAwake: next };
+  });
+
+  ipcMain.handle('connect:set-launch-at-login', (_evt, enabled) => {
+    config.launchAtLogin = Boolean(enabled);
+    saveConfig(config);
+    const res = applyLoginItemSetting(config.launchAtLogin);
+    updateTrayMenu();
+    emitToRenderer('connect:settings-changed', { launchAtLogin: config.launchAtLogin });
+    return res;
   });
 
   ipcMain.handle('connect:set-allow-mac-files', (_evt, allowed) => {
@@ -965,11 +1124,12 @@ app.whenReady().then(() => {
   });
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    showMainWindow();
   });
 });
 
 app.on('before-quit', () => {
+  isQuitting = true;
   if (scrcpyProc) {
     try {
       scrcpyProc.kill();
@@ -987,5 +1147,6 @@ app.on('before-quit', () => {
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
+  // Keep alive in Menu Bar tray on macOS; quit on other platforms only when no tray exists
+  if (process.platform !== 'darwin' && !tray) app.quit();
 });

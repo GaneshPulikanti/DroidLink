@@ -1,20 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft,
   Bell,
   BatteryCharging,
   Bluetooth,
-  Check,
-  ChevronDown,
-  ChevronUp,
-  Copy,
-  Delete,
-  Download,
-  File as FileIcon,
-  FileText,
-  Film,
-  Folder,
-  FolderOpen,
   Image as ImageIcon,
   LayoutDashboard,
   MapPin,
@@ -22,160 +10,29 @@ import {
   Mic,
   MicOff,
   MonitorSmartphone,
-  Music,
-  Pause,
   Phone,
   PhoneCall,
   PhoneIncoming,
-  PhoneMissed,
   PhoneOff,
-  PhoneOutgoing,
-  Play,
   QrCode,
   RefreshCw,
-  Send,
-  SkipBack,
-  SkipForward,
-  Smartphone,
   Sparkles,
-  Trash2,
-  Upload,
   Users,
-  Volume1,
   Volume2,
-  X,
 } from 'lucide-react';
-import { QRCodeSVG } from 'qrcode.react';
-import H264ScreenCanvas from './H264ScreenCanvas.jsx';
-import MusicPlayerCard from './MusicPlayerCard.jsx';
 import DeviceMapCard from './DeviceMapCard.jsx';
 import PhotoLightbox from './PhotoLightbox.jsx';
 import VideoLightbox from './VideoLightbox.jsx';
-
-const DEMO_MESSAGES = [
-  {
-    id: 'm1',
-    address: 'VK-HDFCBK',
-    contactName: 'HDFC Bank',
-    body: 'Your OTP for login is 482913. Do not share this code with anyone.',
-    date: Date.now() - 4 * 60 * 1000,
-    type: 'inbox',
-    read: false,
-    otpCode: '482913',
-  },
-  {
-    id: 'm2',
-    address: '+919876543210',
-    contactName: 'Mom',
-    body: 'Did you reach home? Call when free.',
-    date: Date.now() - 28 * 60 * 1000,
-    type: 'inbox',
-    read: true,
-  },
-  {
-    id: 'm3',
-    address: '+919876543210',
-    contactName: 'Mom',
-    body: 'Just got back, will call in 10 mins!',
-    date: Date.now() - 25 * 60 * 1000,
-    type: 'sent',
-    read: true,
-  },
-];
-
-const DEMO_NOTIFS = [
-  {
-    key: 'n-gmail',
-    appName: 'Gmail',
-    packageName: 'com.google.android.gm',
-    title: 'Your Google Verification Code',
-    subText: 'ganesh@example.com',
-    text: 'Use 739104 to verify your sign-in from a new device...',
-    fullText:
-      'Hi Ganesh,\n\nWe noticed a sign-in attempt on your account.\nYour one-time verification code is: 739104\n\nThis code expires in 10 minutes. If this wasn\'t you, please review your security activity right away.',
-    expandable: true,
-    otpCode: '739104',
-    time: Date.now() - 2 * 60 * 1000,
-    canReply: false,
-  },
-  {
-    key: 'n1',
-    appName: 'WhatsApp',
-    packageName: 'com.whatsapp',
-    title: 'Arjun',
-    text: 'Are we pushing the React project tonight?',
-    fullText: 'Are we pushing the React project tonight?',
-    expandable: false,
-    time: Date.now() - 3 * 60 * 1000,
-    canReply: true,
-    replyLabel: 'Reply',
-  },
-  {
-    key: 'n2',
-    appName: 'Gmail',
-    packageName: 'com.google.android.gm',
-    title: 'GitHub',
-    subText: 'noreply@github.com',
-    text: 'New sign-in detected on macOS...',
-    fullText:
-      'Hey GaneshPulikanti,\n\nA new sign-in to your GitHub account was detected from macOS.\nIf this was you, you can safely ignore this email.',
-    expandable: true,
-    time: Date.now() - 18 * 60 * 1000,
-    canReply: false,
-  },
-];
-
-const DEMO_SIMS = [
-  { slotIndex: 0, subscriptionId: 1, displayName: 'SIM 1', carrierName: 'Jio 5G', number: '+91 98765 00001' },
-  { slotIndex: 1, subscriptionId: 2, displayName: 'SIM 2', carrierName: 'Airtel', number: '+91 98765 00002' },
-];
-
-const DEMO_CALLS = [
-  {
-    id: 'c1',
-    number: '+919876543210',
-    contactName: 'Mom',
-    type: 'incoming',
-    date: Date.now() - 35 * 60 * 1000,
-    duration: 142,
-  },
-  {
-    id: 'c2',
-    number: '+919123456789',
-    contactName: 'Arjun',
-    type: 'missed',
-    date: Date.now() - 95 * 60 * 1000,
-    duration: 0,
-  },
-  {
-    id: 'c3',
-    number: '+919988776655',
-    contactName: 'Delivery',
-    type: 'outgoing',
-    date: Date.now() - 180 * 60 * 1000,
-    duration: 48,
-  },
-];
-
-function formatTime(ts) {
-  if (!ts) return '';
-  return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-}
-
-function formatDuration(sec) {
-  if (!sec) return '0s';
-  const m = Math.floor(sec / 60);
-  const s = sec % 60;
-  return m ? `${m}m ${s}s` : `${s}s`;
-}
-
-function formatBytes(bytes) {
-  const n = Number(bytes) || 0;
-  if (n >= 1024 * 1024 * 1024) return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
-  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-  if (n >= 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;
-  return `${n} B`;
-}
+import DashboardTab from './components/DashboardTab.jsx';
+import MessagesTab from './components/MessagesTab.jsx';
+import PhotosFilesTab from './components/PhotosFilesTab.jsx';
+import NotificationsTab from './components/NotificationsTab.jsx';
+import ContactsTab, { ContactDetailsModal } from './components/ContactsTab.jsx';
+import CallsTab from './components/CallsTab.jsx';
+import ScreenControlTab from './components/ScreenControlTab.jsx';
+import PairTab from './components/PairTab.jsx';
+import { DEMO_CALLS, DEMO_MESSAGES, DEMO_NOTIFS, DEMO_SIMS } from './data/demoData.js';
+import { isVideoEntry } from './utils/formatters.js';
 
 const TABS = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -202,6 +59,7 @@ export default function App() {
   useEffect(() => {
     demoModeRef.current = demoMode;
   }, [demoMode]);
+
   const [clientInfo, setClientInfo] = useState(null);
   const [devices, setDevices] = useState([]);
   const [activeDeviceId, setActiveDeviceId] = useState('');
@@ -209,6 +67,8 @@ export default function App() {
   const [relayStatus, setRelayStatus] = useState({ connected: false, status: 'Off' });
   const [keepAwake, setKeepAwake] = useState(false);
   const [allowRemoteFiles, setAllowRemoteFiles] = useState(true);
+  const [launchAtLogin, setLaunchAtLogin] = useState(true);
+  const [isPackaged, setIsPackaged] = useState(false);
   const [desktopNameDraft, setDesktopNameDraft] = useState('');
   const [phoneNameDraft, setPhoneNameDraft] = useState('');
   const [pairing, setPairing] = useState(null);
@@ -223,7 +83,7 @@ export default function App() {
   const [messages, setMessages] = useState([]);
   const [contacts, setContacts] = useState([]);
   const [contactSearch, setContactSearch] = useState('');
-  const [selectedContact, setSelectedContact] = useState(null); // { name, number }
+  const [selectedContact, setSelectedContact] = useState(null);
   const [selectedAddress, setSelectedAddress] = useState('');
   const [newNumber, setNewNumber] = useState('');
   const [draft, setDraft] = useState('');
@@ -245,26 +105,23 @@ export default function App() {
   });
   const [calls, setCalls] = useState([]);
   const [sims, setSims] = useState([]);
-  const [simPicker, setSimPicker] = useState(null); // { mode: 'call'|'sms', number, contactName, body? }
+  const [simPicker, setSimPicker] = useState(null);
   const [callState, setCallState] = useState({ state: 'idle', number: '', contactName: '' });
   const [callAudioRoute, setCallAudioRoute] = useState('earpiece');
   const [callMuted, setCallMuted] = useState(false);
   const [dialNumber, setDialNumber] = useState('');
 
-  // Native MediaProjection hardware H.264 screen mirroring (zero Developer Options)
   const [mirrorActive, setMirrorActive] = useState(false);
   const [mirrorTouchEnabled, setMirrorTouchEnabled] = useState(false);
   const [mirrorAudioAvailable, setMirrorAudioAvailable] = useState(false);
   const [mirrorAudioEnabled, setMirrorAudioEnabled] = useState(true);
   const [mirrorMeta, setMirrorMeta] = useState({ width: 0, height: 0, fps: 0 });
-  const [screenMode, setScreenMode] = useState('native'); // 'native' | 'scrcpy'
+  const [screenMode, setScreenMode] = useState('native');
 
-  // Forgotten-phone tools (100% screen-OFF, zero Developer Options)
   const [phoneRinging, setPhoneRinging] = useState(false);
   const [clipText, setClipText] = useState('');
-  const [pairRequest, setPairRequest] = useState(null); // { requestId, deviceName, remoteIp }
+  const [pairRequest, setPairRequest] = useState(null);
 
-  // Live Both-Device Location Map (saved locally as Last Known Location)
   const [phoneLocation, setPhoneLocation] = useState(() => {
     try {
       const raw = localStorage.getItem('droidlink_phone_loc');
@@ -285,18 +142,18 @@ export default function App() {
   const [locLoadingPhone, setLocLoadingPhone] = useState(false);
   const [locLoadingMac, setLocLoadingMac] = useState(false);
 
-  // Remote Photos Gallery & File Transfer (100% screen-OFF)
   const [photos, setPhotos] = useState([]);
   const [photosTotal, setPhotosTotal] = useState(0);
   const [photosHasMore, setPhotosHasMore] = useState(false);
   const [photosPermOk, setPhotosPermOk] = useState(true);
   const [photosLoading, setPhotosLoading] = useState(false);
-  const [activePhoto, setActivePhoto] = useState(null); // { id, name, mimeType, thumb, data?, loading? }
-  const [activeVideo, setActiveVideo] = useState(null); // { streamId, url, entry, name, size, transferred, total, ready, error, savedPath }
+  const [activePhoto, setActivePhoto] = useState(null);
+  const [activeVideo, setActiveVideo] = useState(null);
   const activeVideoRef = useRef(null);
   useEffect(() => {
     activeVideoRef.current = activeVideo;
   }, [activeVideo]);
+
   const [selectedPhotoIds, setSelectedPhotoIds] = useState([]);
   const [videos, setVideos] = useState([]);
   const [videosTotal, setVideosTotal] = useState(0);
@@ -304,8 +161,8 @@ export default function App() {
   const [videosPermOk, setVideosPermOk] = useState(true);
   const [videosLoading, setVideosLoading] = useState(false);
   const [selectedVideoIds, setSelectedVideoIds] = useState([]);
-  const [mediaSubTab, setMediaSubTab] = useState('photos'); // 'photos' | 'videos' | 'files'
-  const [filesCategory, setFilesCategory] = useState('storage'); // 'storage' | 'downloads' | 'videos' | 'audio'
+  const [mediaSubTab, setMediaSubTab] = useState('photos');
+  const [filesCategory, setFilesCategory] = useState('storage');
   const [filesPath, setFilesPath] = useState('');
   const [filesParentPath, setFilesParentPath] = useState('');
   const [filesEntries, setFilesEntries] = useState([]);
@@ -315,20 +172,17 @@ export default function App() {
   const [filesError, setFilesError] = useState('');
   const [selectedFileKeys, setSelectedFileKeys] = useState([]);
   const [transfers, setTransfers] = useState([]);
-  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
-  const dragCounterRef = useRef(0);
+
   const photosScrollRef = useRef(null);
   const photosSentinelRef = useRef(null);
   const videosSentinelRef = useRef(null);
 
-  // Optional Pro Screen-Off Mode (scrcpy -S via Wireless Debugging / USB)
   const [tools, setTools] = useState({ adb: false, scrcpy: false });
   const [adbEndpoint, setAdbEndpoint] = useState('');
   const [adbPairEndpoint, setAdbPairEndpoint] = useState('');
   const [adbPairCode, setAdbPairCode] = useState('');
   const [adbStatus, setAdbStatus] = useState('');
   const [adbPairStatus, setAdbPairStatus] = useState('');
-  const [adbDiscovered, setAdbDiscovered] = useState([]);
   const [adbDevices, setAdbDevices] = useState([]);
   const [turnScreenOff, setTurnScreenOff] = useState(true);
   const [scrcpyRunning, setScrcpyRunning] = useState(false);
@@ -387,12 +241,13 @@ export default function App() {
       if (s.relayStatus) setRelayStatus(s.relayStatus);
       setKeepAwake(Boolean(s.keepAwake));
       setAllowRemoteFiles(s.allowRemoteFiles !== false);
+      setLaunchAtLogin(s.launchAtLogin !== false);
+      setIsPackaged(Boolean(s.isPackaged));
       setScrcpyRunning(Boolean(s.scrcpyRunning));
       if (s.connected) {
         if (s.clientInfo?.deviceName) {
           setDeviceStatus((prev) => ({ ...prev, deviceName: s.clientInfo.deviceName }));
         }
-        // Re-sync messages, call logs, notifications & media on every renderer load / Cmd+R
         api.sendCommand('request_sync', {});
         if (!didInitialRoute) {
           didInitialRoute = true;
@@ -415,7 +270,6 @@ export default function App() {
       if (s.pairing?.name) setDesktopNameDraft((prev) => prev || s.pairing.name);
       if (s.connected) {
         if (demoModeRef.current) {
-          // Wipe all sample demo data the instant a real phone connects
           setDemoMode(false);
           setMessages([]);
           setContacts([]);
@@ -424,7 +278,6 @@ export default function App() {
           setSelectedAddress('');
           setMediaState({ active: false, title: '', artist: '', appName: '', isPlaying: false });
         }
-        // Reset active notifications so stale dismissed items never linger after reconnect
         setNotifications([]);
         setExpandedNotifs({});
         setReplyDrafts({});
@@ -437,6 +290,14 @@ export default function App() {
         notify('Phone disconnected');
       }
     });
+
+    const offTraySettings = api.onSettingsChanged
+      ? api.onSettingsChanged((st) => {
+        if (typeof st.keepAwake === 'boolean') setKeepAwake(st.keepAwake);
+        if (typeof st.launchAtLogin === 'boolean') setLaunchAtLogin(st.launchAtLogin);
+        if (typeof st.allowRemoteFiles === 'boolean') setAllowRemoteFiles(st.allowRemoteFiles);
+      })
+      : () => { };
 
     const offScrcpy = api.onScrcpy
       ? api.onScrcpy((s) => {
@@ -477,7 +338,6 @@ export default function App() {
 
     const offEvent = api.onEvent((evt) => {
       const { type, payload, isActiveDevice } = evt;
-      // Ignore background phones' UI state lists so switching phones stays clean
       if (
         isActiveDevice === false &&
         type !== 'pair_request' &&
@@ -489,24 +349,16 @@ export default function App() {
       switch (type) {
         case 'device_status':
           setDeviceStatus((prev) => ({ ...prev, ...payload }));
-          if (Array.isArray(payload.sims)) {
-            setSims(payload.sims);
-          }
+          if (Array.isArray(payload.sims)) setSims(payload.sims);
           break;
         case 'sim_list':
-          if (Array.isArray(payload.sims)) {
-            setSims(payload.sims);
-          }
+          if (Array.isArray(payload.sims)) setSims(payload.sims);
           break;
         case 'sms_list':
-          if (Array.isArray(payload.messages)) {
-            setMessages(payload.messages);
-          }
+          if (Array.isArray(payload.messages)) setMessages(payload.messages);
           break;
         case 'contacts_list':
-          if (Array.isArray(payload.contacts)) {
-            setContacts(payload.contacts);
-          }
+          if (Array.isArray(payload.contacts)) setContacts(payload.contacts);
           break;
         case 'sms_received':
           setMessages((prev) => [
@@ -540,21 +392,13 @@ export default function App() {
           if (typeof payload.muted === 'boolean') setCallMuted(payload.muted);
           break;
         case 'call_log':
-          if (Array.isArray(payload.calls)) {
-            setCalls(payload.calls);
-          }
+          if (Array.isArray(payload.calls)) setCalls(payload.calls);
           break;
         case 'screen_status':
           setMirrorActive(Boolean(payload.active));
-          if (typeof payload.touchEnabled === 'boolean') {
-            setMirrorTouchEnabled(payload.touchEnabled);
-          }
-          if (typeof payload.audioAvailable === 'boolean') {
-            setMirrorAudioAvailable(payload.audioAvailable);
-          }
-          if (typeof payload.audioEnabled === 'boolean') {
-            setMirrorAudioEnabled(payload.audioEnabled);
-          }
+          if (typeof payload.touchEnabled === 'boolean') setMirrorTouchEnabled(payload.touchEnabled);
+          if (typeof payload.audioAvailable === 'boolean') setMirrorAudioAvailable(payload.audioAvailable);
+          if (typeof payload.audioEnabled === 'boolean') setMirrorAudioEnabled(payload.audioEnabled);
           if (!payload.active) {
             setMirrorMeta((prev) => ({ ...prev, fps: 0 }));
             if (payload.reason === 'canceled' || payload.reason === 'permission_denied') {
@@ -684,7 +528,6 @@ export default function App() {
             durationMs: payload.durationMs || 0,
             positionMs: payload.positionMs || 0,
             updatedAt: payload.updatedAt || Date.now(),
-            // Preserve cached cover art if Android omitted unchanged image bytes
             coverArt:
               typeof payload.coverArt === 'string'
                 ? payload.coverArt
@@ -706,12 +549,13 @@ export default function App() {
 
     return () => {
       offStatus();
+      offTraySettings();
       offScrcpy();
       offFileProgress();
       offRelay();
       offEvent();
     };
-  }, [api, upsertTransfer]);
+  }, [api, upsertTransfer, notify]);
 
   const threads = useMemo(() => {
     const map = new Map();
@@ -739,7 +583,6 @@ export default function App() {
 
   const activeThread = threads.find((t) => t.address === selectedAddress) || threads[0] || null;
   const activeAddress = activeThread?.address || selectedAddress;
-
   const isLive = connected || demoMode;
 
   const enableDemo = () => {
@@ -802,11 +645,7 @@ export default function App() {
       return;
     }
 
-    const payload = {
-      requestId: tempMsg.id,
-      address: target,
-      body: text,
-    };
+    const payload = { requestId: tempMsg.id, address: target, body: text };
     if (sim) {
       payload.simSlot = sim.slotIndex;
       payload.subscriptionId = sim.subscriptionId;
@@ -942,7 +781,6 @@ export default function App() {
   const handlePlaceCall = async (num, contactName = '') => {
     const number = (num ?? dialNumber).trim();
     if (!number) return;
-    // Ask which SIM to use when 2 (or more) SIMs are active on the phone
     if (sims.length > 1) {
       setSimPicker({ number, contactName });
       return;
@@ -1089,15 +927,6 @@ export default function App() {
     }
   };
 
-  const formatVideoDuration = (ms) => {
-    const totalSec = Math.max(0, Math.round((Number(ms) || 0) / 1000));
-    const h = Math.floor(totalSec / 3600);
-    const m = Math.floor((totalSec % 3600) / 60);
-    const s = totalSec % 60;
-    const pad = (n) => String(n).padStart(2, '0');
-    return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
-  };
-
   const handleOpenPhoto = async (photo) => {
     setActivePhoto({ ...photo, loading: true, data: null });
     await api?.sendCommand('photo_full_req', { id: photo.id });
@@ -1110,18 +939,10 @@ export default function App() {
     const nextIdx = activePhotoIndex + delta;
     if (nextIdx >= 0 && nextIdx < photos.length) {
       handleOpenPhoto(photos[nextIdx]);
-      // Pre-fetch next batch when nearing the end
       if (delta > 0 && nextIdx >= photos.length - 4 && photosHasMore && !photosLoading) {
         handleLoadPhotos(photos.length);
       }
     }
-  };
-
-  const isVideoEntry = (en) => {
-    if (!en || en.isDir) return false;
-    const mime = (en.mimeType || '').toLowerCase();
-    if (mime.startsWith('video/')) return true;
-    return /\.(mp4|mov|m4v|webm|mkv|3gp)$/i.test(en.name || '');
   };
 
   const videoEntries = useMemo(
@@ -1140,7 +961,7 @@ export default function App() {
   const handleOpenVideo = async (entry) => {
     if (!connected || !entry || entry.isDir) return;
     if (!api?.startVideoPreview) {
-      notify('Please restart the Mac app (npm run dev) to enable video playback.');
+      notify('Please restart DroidLink to enable video playback.');
       return;
     }
     const prev = activeVideoRef.current;
@@ -1230,7 +1051,7 @@ export default function App() {
 
   const handleOpenDownloads = async () => {
     if (!api?.openDownloads) {
-      notify('Please restart the Mac app (npm run dev) to enable Open Folder & fast file transfers.');
+      notify('Please restart DroidLink to enable Open Folder.');
       return;
     }
     const res = await api.openDownloads();
@@ -1318,35 +1139,7 @@ export default function App() {
     notify(res?.ok ? `Streaming ${activePhoto.name} to Downloads/DroidLink...` : (res?.error || 'Could not stream photo'));
   };
 
-  const handleDropZoneDragEnter = (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    dragCounterRef.current += 1;
-    if (e.dataTransfer?.types?.includes('Files')) {
-      setIsDraggingFiles(true);
-    }
-  };
-
-  const handleDropZoneDragLeave = (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    dragCounterRef.current -= 1;
-    if (dragCounterRef.current <= 0) {
-      dragCounterRef.current = 0;
-      setIsDraggingFiles(false);
-    }
-  };
-
-  const handleDropZoneDragOver = (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-  };
-
-  const handleDropZoneDrop = async (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    dragCounterRef.current = 0;
-    setIsDraggingFiles(false);
+  const handleDropFiles = async (e) => {
     if (!connected) {
       notify('Connect your phone first');
       return;
@@ -1382,7 +1175,6 @@ export default function App() {
     }
   }, [tab, connected, mediaSubTab]);
 
-  // Auto-load next batch of videos smoothly as the user scrolls near the bottom
   useEffect(() => {
     if (tab !== 'photos' || mediaSubTab !== 'videos' || !connected || !videosHasMore || videosLoading) {
       return undefined;
@@ -1403,7 +1195,6 @@ export default function App() {
     return () => observer.disconnect();
   }, [tab, mediaSubTab, connected, videosHasMore, videosLoading, videos.length]);
 
-  // Auto-load next batch of photos smoothly as the user scrolls near the bottom
   useEffect(() => {
     if (tab !== 'photos' || mediaSubTab !== 'photos' || !connected || !photosHasMore || photosLoading) {
       return undefined;
@@ -1548,7 +1339,6 @@ export default function App() {
     if (!api?.adbDiscover) return;
     setAdbStatus('Scanning local Wi-Fi...');
     const res = await api.adbDiscover();
-    setAdbDiscovered(res.discovered || []);
     setAdbDevices(res.devices || []);
     const connectFound = (res.discovered || []).find((d) => d.kind === 'connect');
     const pairFound = (res.discovered || []).find((d) => d.kind === 'pairing');
@@ -1588,7 +1378,6 @@ export default function App() {
 
   const handleLaunchScrcpy = async () => {
     const res = await api.launchScrcpy({
-      // Let main.cjs auto-discover fresh port unless user just confirmed a live connection
       serial: adbEndpoint.trim() && /device connection\(s\) active|Connected:/i.test(adbStatus)
         ? adbEndpoint.trim()
         : undefined,
@@ -1735,34 +1524,6 @@ export default function App() {
       relayUrl: pairing.relayUrl || '',
     })
     : '';
-
-  const qrBoxRef = useRef(null);
-
-  const handleSaveQrPng = () => {
-    const svg = qrBoxRef.current?.querySelector('svg');
-    if (!svg) return;
-    const svgData = new XMLSerializer().serializeToString(svg);
-    const svgBlob = new Blob([svgData], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(svgBlob);
-    const img = new Image();
-    img.onload = () => {
-      const size = 640;
-      const pad = 64;
-      const canvas = document.createElement('canvas');
-      canvas.width = size;
-      canvas.height = size;
-      const ctx = canvas.getContext('2d');
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, size, size);
-      ctx.drawImage(img, pad, pad, size - pad * 2, size - pad * 2);
-      URL.revokeObjectURL(url);
-      const a = document.createElement('a');
-      a.download = 'droidlink-pairing-qr.png';
-      a.href = canvas.toDataURL('image/png');
-      a.click();
-    };
-    img.src = url;
-  };
 
   const unreadSmsCount = messages.filter((m) => m.type === 'inbox' && !m.read).length;
 
@@ -1945,1159 +1706,154 @@ export default function App() {
         )}
 
         {tab === 'dashboard' && (
-          <div className="content scrollable">
-            <div className="dash-hero card">
-              <div className="row-sm" style={{ gap: 14 }}>
-                <div className="dash-hero-icon">
-                  <img src="./droidlink-logo.png" alt="DroidLink" className="brand-logo-img" />
-                </div>
-                <div>
-                  <div style={{ fontSize: 16, fontWeight: 700 }}>{deviceStatus.deviceName}</div>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                    {isLive
-                      ? `${deviceStatus.batteryLevel}% ${deviceStatus.isCharging ? '· Charging' : '· Battery'} · ${deviceStatus.networkType || 'Online'}`
-                      : 'Pair your Android phone to view live SMS, calls, emails & music'}
-                  </div>
-                </div>
-              </div>
-              <div className="row-sm" style={{ flexWrap: 'wrap' }}>
-                <button
-                  className="btn btn-sm"
-                  onClick={() => {
-                    api?.sendCommand('request_sync', {});
-                    notify('Syncing phone data...');
-                  }}
-                  disabled={!connected}
-                >
-                  <RefreshCw size={13} /> Sync
-                </button>
-                <button
-                  className={`btn btn-sm ${phoneRinging ? 'btn-danger' : ''}`}
-                  onClick={handleToggleFindPhone}
-                  disabled={!connected}
-                >
-                  <Bell size={13} /> {phoneRinging ? 'Stop Ring' : 'Find Phone'}
-                </button>
-                <button className="btn btn-sm" onClick={() => setTab('screen')}>
-                  <MonitorSmartphone size={13} /> Screen Control
-                </button>
-              </div>
-            </div>
-
-            {mediaState.active && (
-              <MusicPlayerCard
-                media={mediaState}
-                deviceName={deviceStatus.deviceName}
-                onControl={handleMediaControl}
-                onCopyInfo={(text) => text && handleCopy(text)}
-                onSync={() => api?.sendCommand('request_sync', {})}
-                style={{ marginTop: 16 }}
-              />
-            )}
-
-            <div className="dash-grid" style={{ marginTop: 14 }}>
-              <div className="card stack-sm">
-                <div className="device-row">
-                  <h3 style={{ fontSize: 14, display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <MessageSquare size={14} /> Recent Messages
-                  </h3>
-                  <button className="btn btn-sm" onClick={() => setTab('messages')}>View all</button>
-                </div>
-                {threads.length === 0 ? (
-                  <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>No messages synced yet.</p>
-                ) : (
-                  threads.slice(0, 4).map((t) => (
-                    <div
-                      key={t.address}
-                      className="dash-item"
-                      onClick={() => {
-                        setSelectedAddress(t.address);
-                        setTab('messages');
-                      }}
-                    >
-                      <div className="device-row">
-                        <span style={{ fontWeight: 600, fontSize: 13 }}>{t.contactName}</span>
-                        <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{formatTime(t.latest.date)}</span>
-                      </div>
-                      <div className="dash-preview">{t.latest.body}</div>
-                      {t.latest.otpCode && (
-                        <button
-                          className="otp-chip"
-                          style={{ marginTop: 4 }}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleCopy(t.latest.otpCode);
-                          }}
-                        >
-                          {copiedOtp === t.latest.otpCode ? <Check size={11} /> : <Copy size={11} />}
-                          OTP {t.latest.otpCode}
-                        </button>
-                      )}
-                    </div>
-                  ))
-                )}
-              </div>
-
-              <div className="card stack-sm">
-                <div className="device-row">
-                  <h3 style={{ fontSize: 14, display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <Phone size={14} /> Recent Calls
-                  </h3>
-                  <button className="btn btn-sm" onClick={() => setTab('calls')}>View all</button>
-                </div>
-                {calls.length === 0 ? (
-                  <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>No recent calls synced yet.</p>
-                ) : (
-                  calls.slice(0, 4).map((c) => {
-                    const Icon =
-                      c.type === 'missed'
-                        ? PhoneMissed
-                        : c.type === 'outgoing'
-                          ? PhoneOutgoing
-                          : PhoneIncoming;
-                    return (
-                      <div key={c.id} className="dash-item device-row">
-                        <div className="row-sm" style={{ minWidth: 0 }}>
-                          <Icon size={14} color={c.type === 'missed' ? '#f87171' : '#8ab4ff'} />
-                          <div style={{ minWidth: 0 }}>
-                            <div style={{ fontWeight: 600, fontSize: 13 }} className="dash-preview">
-                              {c.contactName || c.number}
-                            </div>
-                            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                              {c.type} · {formatTime(c.date)}
-                            </div>
-                          </div>
-                        </div>
-                        <button
-                          className="btn btn-sm btn-primary"
-                          onClick={() => handlePlaceCall(c.number, c.contactName || '')}
-                        >
-                          <Phone size={11} /> Call
-                        </button>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-
-              <div className="card stack-sm">
-                <div className="device-row">
-                  <h3 style={{ fontSize: 14, display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <Bell size={14} /> Recent Notifications
-                  </h3>
-                  <button className="btn btn-sm" onClick={() => setTab('notifications')}>View all</button>
-                </div>
-                {notifications.length === 0 ? (
-                  <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>No active notifications.</p>
-                ) : (
-                  notifications.slice(0, 4).map((n) => {
-                    const full = n.fullText || n.text || '';
-                    const canExpand = Boolean(n.expandable || full.length > 95 || full.includes('\n'));
-                    const isOpen = Boolean(expandedNotifs[n.key]);
-                    return (
-                      <div key={n.key} className="dash-item">
-                        <div className="device-row">
-                          <span className="notif-app" style={{ margin: 0 }}>
-                            {n.appName || n.packageName} · {formatTime(n.time)}
-                          </span>
-                          {canExpand && (
-                            <button
-                              className="icon-toggle-btn"
-                              title={isOpen ? 'Collapse' : 'Expand full notification'}
-                              onClick={() => toggleExpandNotif(n.key)}
-                            >
-                              {isOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                            </button>
-                          )}
-                        </div>
-                        <div style={{ fontWeight: 600, fontSize: 13 }}>{n.title}</div>
-                        <div className={isOpen ? 'notif-full-text' : 'dash-preview'}>
-                          {isOpen ? full : (n.text || full)}
-                        </div>
-                        {n.otpCode && (
-                          <button
-                            className="otp-chip"
-                            style={{ marginTop: 4 }}
-                            onClick={() => handleCopy(n.otpCode)}
-                          >
-                            {copiedOtp === n.otpCode ? <Check size={11} /> : <Copy size={11} />}
-                            OTP {n.otpCode}
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-          </div>
+          <DashboardTab
+            deviceStatus={deviceStatus}
+            isLive={isLive}
+            connected={connected}
+            phoneRinging={phoneRinging}
+            mediaState={mediaState}
+            threads={threads}
+            calls={calls}
+            notifications={notifications}
+            expandedNotifs={expandedNotifs}
+            copiedOtp={copiedOtp}
+            onSync={() => {
+              api?.sendCommand('request_sync', {});
+              notify('Syncing phone data...');
+            }}
+            onToggleFindPhone={handleToggleFindPhone}
+            onSetTab={setTab}
+            onSelectThread={setSelectedAddress}
+            onCopy={handleCopy}
+            onPlaceCall={handlePlaceCall}
+            onToggleExpandNotif={toggleExpandNotif}
+            onMediaControl={handleMediaControl}
+            onSilentSync={() => api?.sendCommand('request_sync', {})}
+          />
         )}
 
         {tab === 'messages' && (
-          <div className="content">
-            <div className="messages-layout">
-              <div className="thread-list">
-                <form className="thread-header" onSubmit={handleStartNewThread}>
-                  <input
-                    className="input"
-                    placeholder={contacts.length > 0 ? `Search ${contacts.length} contacts or number...` : 'New SMS number...'}
-                    value={newNumber}
-                    onChange={(e) => setNewNumber(e.target.value)}
-                  />
-                  <button className="btn btn-sm" type="submit">
-                    +
-                  </button>
-                </form>
-                {matchingContacts.length > 0 && (
-                  <div style={{ borderBottom: '1px solid var(--border)', background: 'rgba(255, 244, 232, 0.7)' }}>
-                    {matchingContacts.map((c) => (
-                      <div
-                        key={`${c.name}-${c.number}`}
-                        className="thread-item"
-                        style={{ padding: '9px 14px', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}
-                        onClick={() => openContactThread(c.name, c.number)}
-                      >
-                        <div style={{ minWidth: 0 }}>
-                          <div className="thread-sender">{c.name}</div>
-                          <div className="thread-preview">{c.number}</div>
-                        </div>
-                        <button
-                          className="btn btn-sm"
-                          type="button"
-                          title={`Call ${c.name}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handlePlaceCall(c.number, c.name);
-                          }}
-                        >
-                          <Phone size={11} />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                {threads.length === 0 ? (
-                  <div className="empty-state">
-                    <MessageSquare size={24} />
-                    <p style={{ fontSize: 12 }}>No SMS yet. Pair your phone or try Demo Mode.</p>
-                  </div>
-                ) : (
-                  threads.map((t) => (
-                    <button
-                      key={t.address}
-                      className={`thread-item ${activeAddress === t.address ? 'active' : ''}`}
-                      onClick={() => setSelectedAddress(t.address)}
-                    >
-                      <div className="thread-top">
-                        <span className="thread-sender">{t.contactName}</span>
-                        <span className="thread-time">{formatTime(t.latest.date)}</span>
-                      </div>
-                      <div className="thread-preview">{t.latest.body}</div>
-                    </button>
-                  ))
-                )}
-              </div>
-
-              <div className="chat-pane">
-                {activeThread ? (
-                  <>
-                    <div className="chat-head">
-                      <div>
-                        <div style={{ fontWeight: 600, fontSize: 14 }}>{activeThread.contactName}</div>
-                        <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{activeThread.address}</div>
-                      </div>
-                      <button
-                        className="btn btn-sm"
-                        onClick={() => handlePlaceCall(activeThread.address, activeThread.contactName)}
-                      >
-                        <Phone size={13} /> Call via SIM
-                      </button>
-                    </div>
-                    <div className="chat-messages">
-                      {activeThread.items.map((m) => (
-                        <div key={m.id} className={`bubble ${m.type === 'sent' ? 'sent' : ''}`}>
-                          <span>{m.body}</span>
-                          {m.otpCode && (
-                            <button className="otp-chip" onClick={() => handleCopy(m.otpCode)}>
-                              {copiedOtp === m.otpCode ? <Check size={12} /> : <Copy size={12} />}
-                              OTP {m.otpCode}
-                            </button>
-                          )}
-                          <span className="bubble-meta">{formatTime(m.date)}</span>
-                        </div>
-                      ))}
-                    </div>
-                    <form className="chat-composer" onSubmit={handleSendSms}>
-                      <input
-                        className="input"
-                        placeholder="Reply via phone SIM..."
-                        value={draft}
-                        onChange={(e) => setDraft(e.target.value)}
-                      />
-                      <button className="btn btn-primary" type="submit" disabled={!draft.trim() || !isLive}>
-                        <Send size={14} /> Send
-                      </button>
-                    </form>
-                  </>
-                ) : (
-                  <div className="empty-state">
-                    <MessageSquare size={28} />
-                    <h3>SMS & OTPs</h3>
-                    <p style={{ fontSize: 13 }}>Select a conversation or pair your Android phone to view live texts.</p>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
+          <MessagesTab
+            contacts={contacts}
+            newNumber={newNumber}
+            setNewNumber={setNewNumber}
+            matchingContacts={matchingContacts}
+            threads={threads}
+            activeAddress={activeAddress}
+            activeThread={activeThread}
+            draft={draft}
+            setDraft={setDraft}
+            isLive={isLive}
+            copiedOtp={copiedOtp}
+            onStartNewThread={handleStartNewThread}
+            onOpenContactThread={openContactThread}
+            onSelectAddress={setSelectedAddress}
+            onPlaceCall={handlePlaceCall}
+            onCopy={handleCopy}
+            onSendSms={handleSendSms}
+          />
         )}
 
         {tab === 'photos' && (
-          <div
-            ref={photosScrollRef}
-            className={`content scrollable dropzone-wrap ${isDraggingFiles ? 'drag-active' : ''}`}
-            onDragEnter={handleDropZoneDragEnter}
-            onDragLeave={handleDropZoneDragLeave}
-            onDragOver={handleDropZoneDragOver}
-            onDrop={handleDropZoneDrop}
-          >
-            {isDraggingFiles && (
-              <div className="dropzone-overlay">
-                <Upload size={34} />
-                <div style={{ fontSize: 16, fontWeight: 700 }}>Drop files to send to your phone</div>
-                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                  Streams straight over Wi-Fi / Tailscale · No size limit · Works with screen OFF
-                </div>
-              </div>
-            )}
-
-            <div className="card" style={{ marginBottom: 14 }}>
-              <div className="device-row" style={{ flexWrap: 'wrap', gap: 10 }}>
-                <div>
-                  <h3 style={{ fontSize: 15 }}>Phone Photos &amp; Files</h3>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
-                    {connected
-                      ? 'Drag & drop files here to send · Multi-select to download · Works with screen OFF'
-                      : 'Connect your phone to browse photos, folders, or stream large files'}
-                  </div>
-                </div>
-                <div className="row-sm" style={{ flexWrap: 'wrap' }}>
-                  <button
-                    className="btn btn-sm"
-                    onClick={() =>
-                      mediaSubTab === 'photos'
-                        ? handleLoadPhotos(0)
-                        : mediaSubTab === 'videos'
-                          ? handleLoadVideos(0)
-                          : handleLoadFiles(filesCategory, filesPath)
-                    }
-                    disabled={
-                      !connected ||
-                      (mediaSubTab === 'photos' ? photosLoading : mediaSubTab === 'videos' ? videosLoading : filesLoading)
-                    }
-                  >
-                    <RefreshCw size={13} /> Refresh
-                  </button>
-                  <button
-                    className="btn btn-sm"
-                    onClick={handleOpenDownloads}
-                    title="Open ~/Downloads/DroidLink"
-                  >
-                    <FolderOpen size={13} /> Open Folder
-                  </button>
-                  <button
-                    className="btn btn-sm"
-                    onClick={() => api?.sendCommand('clipboard_get', {})}
-                    disabled={!connected}
-                  >
-                    <Copy size={13} /> Pull Clipboard
-                  </button>
-                  <button
-                    className="btn btn-primary btn-sm"
-                    onClick={handleSendFileToPhone}
-                    disabled={!connected}
-                  >
-                    <Upload size={13} /> Send Files to Phone
-                  </button>
-                </div>
-              </div>
-
-              <div className="row-sm" style={{ marginTop: 12, flexWrap: 'wrap', justifyContent: 'space-between' }}>
-                <div className="row-sm">
-                  <button
-                    className={`btn btn-sm ${mediaSubTab === 'photos' ? 'btn-primary' : ''}`}
-                    onClick={() => setMediaSubTab('photos')}
-                  >
-                    <ImageIcon size={13} /> Photos {photosTotal > 0 ? `(${photosTotal})` : ''}
-                  </button>
-                  <button
-                    className={`btn btn-sm ${mediaSubTab === 'videos' ? 'btn-primary' : ''}`}
-                    onClick={() => setMediaSubTab('videos')}
-                  >
-                    <Film size={13} /> Videos {videosTotal > 0 ? `(${videosTotal})` : ''}
-                  </button>
-                  <button
-                    className={`btn btn-sm ${mediaSubTab === 'files' ? 'btn-primary' : ''}`}
-                    onClick={() => setMediaSubTab('files')}
-                  >
-                    <Folder size={13} /> Phone Files
-                  </button>
-                </div>
-
-                {mediaSubTab === 'videos' && videos.length > 0 && (
-                  <div className="row-sm">
-                    <button
-                      className="btn btn-sm"
-                      onClick={() =>
-                        setSelectedVideoIds(
-                          selectedVideoIds.length === videos.length ? [] : videos.map((v) => v.id)
-                        )
-                      }
-                    >
-                      {selectedVideoIds.length === videos.length ? 'Clear Selection' : `Select All (${videos.length})`}
-                    </button>
-                    {selectedVideoIds.length > 0 && (
-                      <button
-                        className="btn btn-primary btn-sm"
-                        onClick={handleDownloadSelectedVideos}
-                      >
-                        <Download size={13} /> Download Selected ({selectedVideoIds.length})
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                {mediaSubTab === 'photos' && photos.length > 0 && (
-                  <div className="row-sm">
-                    <button
-                      className="btn btn-sm"
-                      onClick={() =>
-                        setSelectedPhotoIds(
-                          selectedPhotoIds.length === photos.length ? [] : photos.map((p) => p.id)
-                        )
-                      }
-                    >
-                      {selectedPhotoIds.length === photos.length ? 'Clear Selection' : `Select All (${photos.length})`}
-                    </button>
-                    {selectedPhotoIds.length > 0 && (
-                      <button
-                        className="btn btn-primary btn-sm"
-                        onClick={handleDownloadSelectedPhotos}
-                      >
-                        <Download size={13} /> Download Selected ({selectedPhotoIds.length})
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                {mediaSubTab === 'files' && selectedFileKeys.length > 0 && (
-                  <div className="row-sm">
-                    <button className="btn btn-sm" onClick={() => setSelectedFileKeys([])}>
-                      Clear
-                    </button>
-                    <button
-                      className="btn btn-primary btn-sm"
-                      onClick={handleDownloadSelectedFiles}
-                    >
-                      <Download size={13} /> Download Selected ({selectedFileKeys.length})
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {transfers.length > 0 && (
-              <div className="card stack-sm" style={{ marginBottom: 16 }}>
-                <div className="device-row">
-                  <h3 style={{ fontSize: 14 }}>Live Transfers</h3>
-                  <button
-                    className="btn btn-sm"
-                    onClick={() => setTransfers((prev) => prev.filter((t) => !t.done))}
-                  >
-                    Clear Finished
-                  </button>
-                </div>
-                <div className="transfer-list">
-                  {transfers.map((t) => {
-                    const total = Number(t.total) || 0;
-                    const doneBytes = Number(t.transferred) || 0;
-                    const pct = t.done && !t.error
-                      ? 100
-                      : total > 0
-                        ? Math.min(99, Math.round((doneBytes / total) * 100))
-                        : 0;
-                    return (
-                      <div key={t.transferId} className="transfer-row">
-                        <div className="device-row" style={{ gap: 8 }}>
-                          <div className="row-sm" style={{ minWidth: 0, flex: 1 }}>
-                            <span className={`transfer-dir ${t.direction === 'to_phone' ? 'out' : 'in'}`}>
-                              {t.direction === 'to_phone' ? 'Mac → Phone' : 'Phone → Mac'}
-                            </span>
-                            <span className="dash-preview" style={{ fontWeight: 600, fontSize: 13 }}>
-                              {t.name}
-                            </span>
-                          </div>
-                          <span style={{ fontSize: 11.5, color: t.error ? '#b91c1c' : 'var(--text-muted)', flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <span>
-                              {t.error
-                                ? `Error: ${t.error}`
-                                : total > 0
-                                  ? `${formatBytes(doneBytes)} / ${formatBytes(total)} · ${pct}%`
-                                  : t.done
-                                    ? `${formatBytes(doneBytes)} · Done`
-                                    : formatBytes(doneBytes)}
-                            </span>
-                            {t.done && !t.error && t.direction === 'to_mac' && (
-                              <button
-                                className="btn btn-sm"
-                                style={{ padding: '2px 8px', fontSize: 11 }}
-                                onClick={() => handleRevealFile(t.savedPath)}
-                              >
-                                Show in Finder
-                              </button>
-                            )}
-                          </span>
-                        </div>
-                        <div className="transfer-track">
-                          <div
-                            className={`transfer-fill ${t.error ? 'err' : t.done ? 'done' : ''}`}
-                            style={{ width: `${Math.max(t.done ? 100 : 2, pct)}%` }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {mediaSubTab === 'photos' ? (
-              !photosPermOk ? (
-                <div className="empty-state" style={{ height: 'auto', padding: 48 }}>
-                  <ImageIcon size={32} />
-                  <h3>Photos Permission Needed</h3>
-                  <p style={{ fontSize: 13, maxWidth: 360 }}>
-                    Open <strong>DroidLink</strong> on your phone and tap <strong>SMS, Call &amp; Camera</strong> inside <strong>SETUP</strong> to allow reading photos.
-                  </p>
-                  <button className="btn btn-primary btn-sm" onClick={() => handleLoadPhotos(0)}>
-                    Retry
-                  </button>
-                </div>
-              ) : photos.length === 0 ? (
-                <div className="empty-state" style={{ height: 'auto', padding: 48 }}>
-                  <ImageIcon size={32} />
-                  <h3>{photosLoading ? 'Loading photos from phone...' : 'No photos loaded yet'}</h3>
-                  <p style={{ fontSize: 13 }}>
-                    {connected ? 'Click Refresh to pull recent photos from your phone.' : 'Connect your phone over Wi-Fi or Tailscale first.'}
-                  </p>
-                </div>
-              ) : (
-                <>
-                  <div className="photo-grid">
-                    {photos.map((p) => {
-                      const isSel = selectedPhotoIds.includes(p.id);
-                      return (
-                        <div
-                          key={p.id}
-                          className={`photo-tile ${isSel ? 'selected' : ''}`}
-                          onClick={(e) => (selectedPhotoIds.length > 0 ? togglePhotoSelected(p.id, e) : handleOpenPhoto(p))}
-                          title={p.name}
-                          role="button"
-                          tabIndex={0}
-                        >
-                          <button
-                            type="button"
-                            className={`photo-check ${isSel ? 'checked' : ''}`}
-                            onClick={(e) => togglePhotoSelected(p.id, e)}
-                            title={isSel ? 'Unselect' : 'Select for batch download'}
-                          >
-                            {isSel && <Check size={12} strokeWidth={3} />}
-                          </button>
-                          {p.thumb ? (
-                            <img
-                              src={`data:image/jpeg;base64,${p.thumb}`}
-                              alt={p.name}
-                              className="photo-thumb"
-                              loading="lazy"
-                            />
-                          ) : (
-                            <div className="photo-thumb-fallback">
-                              <ImageIcon size={22} />
-                            </div>
-                          )}
-                          <span className="photo-caption">{p.name}</span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                  {photosHasMore && (
-                    <div
-                      ref={photosSentinelRef}
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'center',
-                        alignItems: 'center',
-                        gap: 8,
-                        marginTop: 18,
-                        padding: '10px 0',
-                        fontSize: 12.5,
-                        color: 'var(--text-muted)',
-                      }}
-                    >
-                      <RefreshCw size={13} />
-                      <span>
-                        {photosLoading
-                          ? 'Loading more photos...'
-                          : `Scroll for more (${photosTotal - photos.length} remaining)`}
-                      </span>
-                    </div>
-                  )}
-                </>
-              )
-            ) : mediaSubTab === 'videos' ? (
-              !videosPermOk ? (
-                <div className="empty-state" style={{ height: 'auto', padding: 48 }}>
-                  <Film size={32} />
-                  <h3>Videos Permission Needed</h3>
-                  <p style={{ fontSize: 13, maxWidth: 360 }}>
-                    Open <strong>DroidLink</strong> on your phone and tap <strong>SMS, Call &amp; Camera</strong> inside <strong>SETUP</strong> to allow reading videos.
-                  </p>
-                  <button className="btn btn-primary btn-sm" onClick={() => handleLoadVideos(0)}>
-                    Retry
-                  </button>
-                </div>
-              ) : videos.length === 0 ? (
-                <div className="empty-state" style={{ height: 'auto', padding: 48 }}>
-                  <Film size={32} />
-                  <h3>{videosLoading ? 'Loading videos from phone...' : 'No videos loaded yet'}</h3>
-                  <p style={{ fontSize: 13 }}>
-                    {connected
-                      ? 'Click Refresh to pull videos with thumbnails from your phone (also make sure the latest APK is installed).'
-                      : 'Connect your phone over Wi-Fi or Tailscale first.'}
-                  </p>
-                </div>
-              ) : (
-                <>
-                  <div className="photo-grid">
-                    {videos.map((v) => {
-                      const isSel = selectedVideoIds.includes(v.id);
-                      return (
-                        <div
-                          key={v.id}
-                          className={`photo-tile ${isSel ? 'selected' : ''}`}
-                          onClick={(e) => (selectedVideoIds.length > 0 ? toggleVideoSelected(v.id, e) : handleOpenVideo(v))}
-                          title={v.name}
-                          role="button"
-                          tabIndex={0}
-                        >
-                          <button
-                            type="button"
-                            className={`photo-check ${isSel ? 'checked' : ''}`}
-                            onClick={(e) => toggleVideoSelected(v.id, e)}
-                            title={isSel ? 'Unselect' : 'Select for batch download'}
-                          >
-                            {isSel && <Check size={12} strokeWidth={3} />}
-                          </button>
-                          {v.thumb ? (
-                            <img
-                              src={`data:image/jpeg;base64,${v.thumb}`}
-                              alt={v.name}
-                              className="photo-thumb"
-                              loading="lazy"
-                            />
-                          ) : (
-                            <div className="photo-thumb-fallback">
-                              <Film size={24} />
-                            </div>
-                          )}
-                          <span className="video-play-badge">
-                            <Play size={16} fill="#fff" />
-                          </span>
-                          {v.durationMs > 0 && (
-                            <span className="video-duration-pill">{formatVideoDuration(v.durationMs)}</span>
-                          )}
-                          <span className="photo-caption">{v.name}</span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                  {videosHasMore && (
-                    <div
-                      ref={videosSentinelRef}
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'center',
-                        alignItems: 'center',
-                        gap: 8,
-                        marginTop: 18,
-                        padding: '10px 0',
-                        fontSize: 12.5,
-                        color: 'var(--text-muted)',
-                      }}
-                    >
-                      <RefreshCw size={13} />
-                      <span>
-                        {videosLoading
-                          ? 'Loading more videos...'
-                          : `Scroll for more (${videosTotal - videos.length} remaining)`}
-                      </span>
-                    </div>
-                  )}
-                </>
-              )
-            ) : (
-              <div className="card stack-sm">
-                <div className="row-sm" style={{ flexWrap: 'wrap', gap: 6 }}>
-                  {[
-                    { id: 'storage', label: 'All Storage', path: '' },
-                    { id: 'downloads', label: 'Downloads', path: 'Download' },
-                    { id: 'documents', label: 'Documents', path: 'Documents' },
-                    { id: 'videos', label: 'Videos', path: '' },
-                    { id: 'audio', label: 'Audio', path: '' },
-                  ].map((c) => {
-                    const isCatActive =
-                      c.id === 'documents'
-                        ? filesCategory === 'storage' && filesPath.startsWith('Documents')
-                        : c.id === 'downloads'
-                          ? filesCategory === 'downloads' || (filesCategory === 'storage' && filesPath.startsWith('Download'))
-                          : filesCategory === c.id && !(c.id === 'storage' && (filesPath.startsWith('Documents') || filesPath.startsWith('Download')));
-                    return (
-                      <button
-                        key={c.id}
-                        className={`btn btn-sm ${isCatActive ? 'btn-primary' : ''}`}
-                        onClick={() => {
-                          if (c.id === 'documents') handleLoadFiles('storage', 'Documents');
-                          else if (c.id === 'downloads') handleLoadFiles(filesAllGranted ? 'storage' : 'downloads', filesAllGranted ? 'Download' : '');
-                          else handleLoadFiles(c.id, '');
-                        }}
-                      >
-                        {c.label}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {filesCategory === 'storage' && (
-                  <div className="row-sm" style={{ gap: 8, padding: '6px 10px', borderRadius: 10, background: 'rgba(246, 239, 233, 0.7)' }}>
-                    <button
-                      className="btn btn-sm"
-                      disabled={!filesPath || !connected}
-                      onClick={() => handleLoadFiles('storage', filesParentPath)}
-                    >
-                      <ArrowLeft size={13} /> Up
-                    </button>
-                    <span className="mono" style={{ fontSize: 12, color: 'var(--text-muted)', wordBreak: 'break-all' }}>
-                      /Phone/{filesPath}
-                    </span>
-                  </div>
-                )}
-
-                {!filesAllGranted && (filesCategory === 'storage' || filesCategory === 'downloads') && (
-                  <div className="note-box">
-                    To browse <strong>all folders, PDFs, ZIPs, APKs &amp; WhatsApp files</strong> directly from your Mac, open <strong>DroidLink</strong> on your phone → <strong>Setup</strong> → tap <strong>Allow All Files Access</strong>.
-                    Meanwhile, <strong>Videos</strong>, <strong>Audio</strong>, and files you send from your phone already work right away!
-                  </div>
-                )}
-
-                {filesPermNeeded && (
-                  <div className="note-box">
-                    Tap <strong>SMS, Call &amp; Camera</strong> in <strong>DroidLink</strong> on your phone to allow reading {filesCategory}.
-                  </div>
-                )}
-
-                {filesError && <div style={{ color: '#b91c1c', fontSize: 12.5 }}>{filesError}</div>}
-
-                {filesLoading ? (
-                  <div style={{ padding: 28, textAlign: 'center', color: 'var(--text-muted)', fontSize: 13 }}>
-                    Loading files from phone...
-                  </div>
-                ) : filesEntries.length === 0 ? (
-                  <div style={{ padding: 28, textAlign: 'center', color: 'var(--text-muted)', fontSize: 13 }}>
-                    {connected ? 'No files in this folder yet.' : 'Connect your phone to browse files.'}
-                  </div>
-                ) : (
-                  <div className="file-list">
-                    {filesEntries.map((en) => {
-                      const key = en.id || en.path || en.name;
-                      const isSel = selectedFileKeys.includes(key);
-                      const mime = en.mimeType || '';
-                      const Icon = en.isDir
-                        ? Folder
-                        : mime.startsWith('video/')
-                          ? Film
-                          : mime.startsWith('audio/')
-                            ? Music
-                            : mime.startsWith('image/')
-                              ? ImageIcon
-                              : mime.includes('pdf') || mime.startsWith('text/')
-                                ? FileText
-                                : FileIcon;
-                      return (
-                        <div
-                          key={key}
-                          className={`file-row ${isSel ? 'selected' : ''}`}
-                          onClick={() => (en.isDir ? handleOpenFolderEntry(en) : toggleFileSelected(key))}
-                        >
-                          <div className="row-sm" style={{ minWidth: 0, flex: 1 }}>
-                            {!en.isDir ? (
-                              <button
-                                type="button"
-                                className={`file-check ${isSel ? 'checked' : ''}`}
-                                onClick={(e) => toggleFileSelected(key, e)}
-                              >
-                                {isSel && <Check size={11} strokeWidth={3} />}
-                              </button>
-                            ) : (
-                              <span style={{ width: 20, flexShrink: 0 }} />
-                            )}
-                            <span className={`file-icon-box ${en.isDir ? 'dir' : ''}`}>
-                              <Icon size={15} />
-                            </span>
-                            <div style={{ minWidth: 0 }}>
-                              <div className="dash-preview" style={{ fontWeight: 600, fontSize: 13, color: 'var(--text)' }}>
-                                {en.name}
-                              </div>
-                              <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                                {en.isDir
-                                  ? `${en.itemCount || 0} item(s)`
-                                  : `${formatBytes(en.size)}${en.modified ? ` · ${new Date(en.modified).toLocaleDateString()}` : ''}`}
-                              </div>
-                            </div>
-                          </div>
-                          {en.isDir ? (
-                            <button
-                              className="btn btn-sm"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleOpenFolderEntry(en);
-                              }}
-                            >
-                              Open
-                            </button>
-                          ) : (
-                            <div className="row-sm" style={{ gap: 6, flexShrink: 0 }}>
-                              {isVideoEntry(en) && (
-                                <button
-                                  className="btn btn-sm"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleOpenVideo(en);
-                                  }}
-                                >
-                                  <Play size={12} /> Play
-                                </button>
-                              )}
-                              <button
-                                className="btn btn-sm btn-primary"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handlePullSingleFile(en);
-                                }}
-                              >
-                                <Download size={12} /> Download
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
+          <PhotosFilesTab
+            connected={connected}
+            api={api}
+            mediaSubTab={mediaSubTab}
+            setMediaSubTab={setMediaSubTab}
+            photos={photos}
+            photosTotal={photosTotal}
+            photosHasMore={photosHasMore}
+            photosPermOk={photosPermOk}
+            photosLoading={photosLoading}
+            selectedPhotoIds={selectedPhotoIds}
+            setSelectedPhotoIds={setSelectedPhotoIds}
+            videos={videos}
+            videosTotal={videosTotal}
+            videosHasMore={videosHasMore}
+            videosPermOk={videosPermOk}
+            videosLoading={videosLoading}
+            selectedVideoIds={selectedVideoIds}
+            setSelectedVideoIds={setSelectedVideoIds}
+            filesCategory={filesCategory}
+            filesPath={filesPath}
+            filesParentPath={filesParentPath}
+            filesEntries={filesEntries}
+            filesAllGranted={filesAllGranted}
+            filesPermNeeded={filesPermNeeded}
+            filesLoading={filesLoading}
+            filesError={filesError}
+            selectedFileKeys={selectedFileKeys}
+            setSelectedFileKeys={setSelectedFileKeys}
+            transfers={transfers}
+            onClearFinishedTransfers={() => setTransfers((prev) => prev.filter((t) => !t.done))}
+            photosScrollRef={photosScrollRef}
+            photosSentinelRef={photosSentinelRef}
+            videosSentinelRef={videosSentinelRef}
+            onLoadPhotos={handleLoadPhotos}
+            onLoadVideos={handleLoadVideos}
+            onLoadFiles={handleLoadFiles}
+            onOpenDownloads={handleOpenDownloads}
+            onSendFileToPhone={handleSendFileToPhone}
+            onDropFiles={handleDropFiles}
+            onDownloadSelectedVideos={handleDownloadSelectedVideos}
+            onDownloadSelectedPhotos={handleDownloadSelectedPhotos}
+            onDownloadSelectedFiles={handleDownloadSelectedFiles}
+            onRevealFile={handleRevealFile}
+            onTogglePhotoSelected={togglePhotoSelected}
+            onOpenPhoto={handleOpenPhoto}
+            onToggleVideoSelected={toggleVideoSelected}
+            onOpenVideo={handleOpenVideo}
+            onOpenFolderEntry={handleOpenFolderEntry}
+            onToggleFileSelected={toggleFileSelected}
+            onPullSingleFile={handlePullSingleFile}
+          />
         )}
 
         {tab === 'notifications' && (
-          <div className="content scrollable">
-            {mediaState.active && (
-              <MusicPlayerCard
-                media={mediaState}
-                deviceName={deviceStatus.deviceName}
-                onControl={handleMediaControl}
-                onCopyInfo={(text) => text && handleCopy(text)}
-                onSync={() => api?.sendCommand('request_sync', {})}
-                style={{ marginBottom: 16 }}
-              />
-            )}
-
-            {notifications.length === 0 ? (
-              <div className="empty-state">
-                <Bell size={28} />
-                <h3>No Notifications</h3>
-                <p style={{ fontSize: 13 }}>Incoming WhatsApp, Gmail OTPs, and app alerts will show up here live.</p>
-              </div>
-            ) : (
-              <div className="notif-list">
-                {notifications.map((n) => {
-                  const full = n.fullText || n.text || '';
-                  const canExpand = Boolean(
-                    n.expandable || full.length > (n.text || '').length + 10 || full.includes('\n') || full.length > 95
-                  );
-                  const isOpen = Boolean(expandedNotifs[n.key]);
-                  return (
-                    <div key={n.key} className="notif-card" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div className="notif-app">
-                            {n.appName || n.packageName}
-                            {n.subText ? ` · ${n.subText}` : ''} · {formatTime(n.time)}
-                          </div>
-                          <div className="notif-title">{n.title}</div>
-                          <div className={isOpen ? 'notif-full-text' : 'notif-text-clamped'}>
-                            {isOpen ? full : (n.text || full)}
-                          </div>
-                          {n.otpCode && (
-                            <button
-                              className="otp-chip"
-                              style={{ marginTop: 8 }}
-                              onClick={() => handleCopy(n.otpCode)}
-                            >
-                              {copiedOtp === n.otpCode ? <Check size={12} /> : <Copy size={12} />}
-                              OTP {n.otpCode}
-                            </button>
-                          )}
-                        </div>
-                        <div className="row-sm" style={{ gap: 6, flexShrink: 0 }}>
-                          {canExpand && (
-                            <button
-                              className="btn btn-sm"
-                              title={isOpen ? 'Collapse' : 'Show full message / email'}
-                              onClick={() => toggleExpandNotif(n.key)}
-                            >
-                              {isOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                            </button>
-                          )}
-                          <button className="btn btn-sm" title="Dismiss" onClick={() => handleDismissNotif(n.key)}>
-                            <Trash2 size={13} />
-                          </button>
-                        </div>
-                      </div>
-                      {n.canReply && (
-                        <form className="row-sm" onSubmit={(e) => handleReplyNotif(e, n)}>
-                          <input
-                            className="input"
-                            placeholder={n.replyLabel ? `${n.replyLabel} via ${n.appName || 'app'}...` : 'Quick reply...'}
-                            value={replyDrafts[n.key] || ''}
-                            onChange={(e) =>
-                              setReplyDrafts((prev) => ({ ...prev, [n.key]: e.target.value }))
-                            }
-                          />
-                          <button
-                            className="btn btn-primary btn-sm"
-                            type="submit"
-                            disabled={!(replyDrafts[n.key] || '').trim()}
-                          >
-                            <Send size={12} /> Reply
-                          </button>
-                        </form>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+          <NotificationsTab
+            mediaState={mediaState}
+            deviceName={deviceStatus.deviceName}
+            notifications={notifications}
+            expandedNotifs={expandedNotifs}
+            replyDrafts={replyDrafts}
+            setReplyDrafts={setReplyDrafts}
+            copiedOtp={copiedOtp}
+            onMediaControl={handleMediaControl}
+            onCopy={handleCopy}
+            onSilentSync={() => api?.sendCommand('request_sync', {})}
+            onToggleExpandNotif={toggleExpandNotif}
+            onDismissNotif={handleDismissNotif}
+            onReplyNotif={handleReplyNotif}
+          />
         )}
 
         {tab === 'contacts' && (
-          <div className="content scrollable">
-            <div className="card" style={{ marginBottom: 14 }}>
-              <div className="device-row" style={{ flexWrap: 'wrap', gap: 10 }}>
-                <div>
-                  <h3 style={{ fontSize: 15 }}>Contacts ({contacts.length})</h3>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
-                    Search your phonebook to call or message anyone directly.
-                  </div>
-                </div>
-                <div className="row-sm" style={{ flexWrap: 'wrap' }}>
-                  <input
-                    className="input"
-                    style={{ width: 240, padding: '7px 12px', fontSize: 13 }}
-                    placeholder="Search name or number..."
-                    value={contactSearch}
-                    onChange={(e) => setContactSearch(e.target.value)}
-                  />
-                  <button
-                    className="btn btn-sm"
-                    disabled={!connected}
-                    onClick={handleSync}
-                  >
-                    <RefreshCw size={13} /> Sync
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {filteredContacts.length === 0 ? (
-              <div className="empty-state" style={{ height: 'auto', padding: 48 }}>
-                <Users size={32} />
-                <h3>{contacts.length === 0 ? 'No Contacts Synced Yet' : 'No Matching Contacts'}</h3>
-                <p style={{ fontSize: 13 }}>
-                  {contacts.length === 0
-                    ? 'Allow Contacts permission on your phone and click Sync.'
-                    : 'Try a different name or phone number.'}
-                </p>
-              </div>
-            ) : (
-              <div className="contacts-grid">
-                {filteredContacts.slice(0, 200).map((c) => {
-                  const initial = (c.name || '#').trim().charAt(0).toUpperCase();
-                  return (
-                    <div
-                      key={`${c.name}-${c.number}`}
-                      className="contact-card"
-                      style={{ cursor: 'pointer' }}
-                      onClick={() => setSelectedContact(c)}
-                    >
-                      <div className="row-sm" style={{ minWidth: 0, flex: 1 }}>
-                        <span className="contact-avatar">{initial}</span>
-                        <div style={{ minWidth: 0, flex: 1 }}>
-                          <div className="contact-name-full">
-                            {c.name}
-                          </div>
-                          <div style={{ fontSize: 12, color: 'var(--text-muted)', wordBreak: 'break-all' }}>
-                            {c.number}
-                          </div>
-                        </div>
-                      </div>
-                      <div className="row-sm" style={{ gap: 6, flexShrink: 0 }}>
-                        <button
-                          className="contact-icon-btn"
-                          title={`Message ${c.name}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openContactThread(c.name, c.number);
-                            setTab('messages');
-                          }}
-                        >
-                          <MessageSquare size={15} />
-                        </button>
-                        <button
-                          className="contact-icon-btn primary"
-                          title={`Call ${c.name}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handlePlaceCall(c.number, c.name);
-                          }}
-                        >
-                          <Phone size={15} />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-            {filteredContacts.length > 200 && (
-              <div style={{ textAlign: 'center', fontSize: 12, color: 'var(--text-muted)', marginTop: 14 }}>
-                Showing first 200 of {filteredContacts.length} contacts — type in Search to filter.
-              </div>
-            )}
-          </div>
+          <ContactsTab
+            contacts={contacts}
+            filteredContacts={filteredContacts}
+            contactSearch={contactSearch}
+            setContactSearch={setContactSearch}
+            connected={connected}
+            onSync={handleSync}
+            onSelectContact={setSelectedContact}
+            onMessageContact={(c) => {
+              openContactThread(c.name, c.number);
+              setTab('messages');
+            }}
+            onCallContact={(c) => handlePlaceCall(c.number, c.name)}
+          />
         )}
 
         {tab === 'calls' && (
-          <div className="content scrollable">
-            <div className="calls-layout">
-              <div className="card">
-                <input
-                  className="input dialer-display"
-                  placeholder="Enter number or search contact"
-                  value={dialNumber}
-                  onChange={(e) => setDialNumber(e.target.value)}
-                />
-                {callSearchMatches.length > 0 && (
-                  <div className="stack-sm" style={{ marginBottom: 10 }}>
-                    {callSearchMatches.map((c) => (
-                      <div
-                        key={`dial-${c.name}-${c.number}`}
-                        className="dash-item device-row"
-                        style={{ padding: '7px 10px' }}
-                      >
-                        <div style={{ minWidth: 0 }}>
-                          <div className="dash-preview" style={{ fontWeight: 600, fontSize: 12.5 }}>{c.name}</div>
-                          <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{c.number}</div>
-                        </div>
-                        <button
-                          className="btn btn-sm btn-primary"
-                          onClick={() => handlePlaceCall(c.number, c.name)}
-                        >
-                          <Phone size={11} /> Call
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                <div className="dialpad">
-                  {['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'].map((k) => (
-                    <button key={k} className="dial-key" onClick={() => setDialNumber((p) => p + k)}>
-                      {k}
-                    </button>
-                  ))}
-                </div>
-                <div className="row-sm">
-                  <button
-                    className="btn btn-primary"
-                    style={{ flex: 1 }}
-                    onClick={() => handlePlaceCall()}
-                    disabled={!dialNumber.trim() || !isLive}
-                  >
-                    <Phone size={14} /> Dial via SIM
-                  </button>
-                  <button
-                    className="btn"
-                    onClick={() => setDialNumber((p) => p.slice(0, -1))}
-                    disabled={!dialNumber}
-                  >
-                    <Delete size={14} />
-                  </button>
-                </div>
-                <div className="note-box">
-                  Calls are dialed/answered through your phone&apos;s SIM remotely. Live call audio stays on your phone
-                  (or multipoint Bluetooth earbuds) due to Android/macOS OS restrictions.
-                </div>
-              </div>
-
-              <div className="card" style={{ overflowY: 'auto' }}>
-                <h3 style={{ fontSize: 14, marginBottom: 8 }}>Call History</h3>
-                {calls.length === 0 ? (
-                  <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>No calls synced yet.</p>
-                ) : (
-                  calls.map((c) => {
-                    const Icon =
-                      c.type === 'missed'
-                        ? PhoneMissed
-                        : c.type === 'outgoing'
-                          ? PhoneOutgoing
-                          : PhoneIncoming;
-                    return (
-                      <div key={c.id} className="call-row">
-                        <div className="row-sm">
-                          <Icon
-                            size={15}
-                            color={c.type === 'missed' ? '#ef4444' : c.type === 'outgoing' ? '#60a5fa' : '#22c55e'}
-                          />
-                          <div>
-                            <div style={{ fontSize: 13, fontWeight: 600 }}>{lookupContactLabel(c.number, c.contactName)}</div>
-                            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                              {c.number} · {formatTime(c.date)} · {formatDuration(c.duration)}
-                            </div>
-                          </div>
-                        </div>
-                        <button
-                          className="btn btn-sm"
-                          title={`Call ${c.contactName || c.number}`}
-                          onClick={() => handlePlaceCall(c.number, c.contactName || '')}
-                        >
-                          <Phone size={12} /> Call
-                        </button>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-          </div>
+          <CallsTab
+            dialNumber={dialNumber}
+            setDialNumber={setDialNumber}
+            callSearchMatches={callSearchMatches}
+            isLive={isLive}
+            calls={calls}
+            lookupContactLabel={lookupContactLabel}
+            onPlaceCall={handlePlaceCall}
+          />
         )}
 
         {tab === 'map' && (
@@ -3125,445 +1881,83 @@ export default function App() {
         )}
 
         {tab === 'screen' && (
-          <div className="content scrollable">
-            <div className="row-sm" style={{ marginBottom: 14, flexWrap: 'wrap' }}>
-              <button
-                className={`btn btn-sm ${screenMode === 'native' ? 'btn-primary' : ''}`}
-                onClick={() => setScreenMode('native')}
-              >
-                Standard
-              </button>
-              <button
-                className={`btn btn-sm ${screenMode === 'scrcpy' ? 'btn-primary' : ''}`}
-                onClick={() => setScreenMode('scrcpy')}
-              >
-                Screen-Off Mode
-              </button>
-            </div>
-
-            {screenMode === 'native' ? (
-              <div className="mirror-layout">
-                <div className="card mirror-viewer-card">
-                  <div className="device-row" style={{ width: '100%' }}>
-                    <div className="row-sm">
-                      <h3 style={{ fontSize: 15 }}>Phone Screen</h3>
-                      <span className={mirrorActive ? 'pill-ok' : 'pill-muted'}>
-                        {mirrorActive
-                          ? `LIVE${mirrorMeta.fps ? ` · ${mirrorMeta.fps} FPS` : ''}`
-                          : 'Idle'}
-                      </span>
-                    </div>
-                    <span className={mirrorTouchEnabled ? 'pill-ok' : 'pill-warn'}>
-                      {mirrorTouchEnabled ? 'Touch ON' : 'View Only'}
-                    </span>
-                  </div>
-
-                  {mirrorTouchEnabled && connected && (
-                    <button
-                      className="btn btn-sm"
-                      style={{ width: '100%' }}
-                      onClick={() => api?.sendCommand('disable_touch_control', {})}
-                      title="Instantly turns OFF Accessibility on your phone so banking & UPI apps open normally"
-                    >
-                      Pause Touch Control (For Banking / UPI Apps)
-                    </button>
-                  )}
-
-                  <H264ScreenCanvas
-                    api={api}
-                    active={mirrorActive}
-                    touchEnabled={mirrorTouchEnabled}
-                    audioEnabled={mirrorAudioEnabled}
-                    onMeta={handleMirrorMeta}
-                    onActiveChange={handleMirrorActiveChange}
-                    onInput={sendScreenInput}
-                    onRequestKeyframe={handleRequestKeyframe}
-                    onNotify={notify}
-                  />
-
-                  <div className="row-sm" style={{ width: '100%' }}>
-                    <button
-                      className={`btn btn-sm ${mirrorAudioEnabled ? 'btn-primary' : ''}`}
-                      style={{ flex: 1 }}
-                      onClick={handleToggleMirrorAudio}
-                    >
-                      {mirrorAudioEnabled ? <Volume2 size={13} /> : <Volume1 size={13} />}
-                      {mirrorAudioEnabled ? 'App Audio: ON' : 'App Audio: Muted'}
-                      {mirrorActive && !mirrorAudioAvailable ? ' (grant Mic perm)' : ''}
-                    </button>
-                  </div>
-
-                  <div className="mirror-nav-bar">
-                    <button
-                      className="btn btn-sm"
-                      disabled={!mirrorActive || !mirrorTouchEnabled}
-                      onClick={() => sendScreenInput({ action: 'back' })}
-                    >
-                      Back
-                    </button>
-                    <button
-                      className="btn btn-sm"
-                      disabled={!mirrorActive || !mirrorTouchEnabled}
-                      onClick={() => sendScreenInput({ action: 'home' })}
-                    >
-                      Home
-                    </button>
-                    <button
-                      className="btn btn-sm"
-                      disabled={!mirrorActive || !mirrorTouchEnabled}
-                      onClick={() => sendScreenInput({ action: 'recents' })}
-                    >
-                      Recents
-                    </button>
-                  </div>
-
-                  <div className="row-sm" style={{ width: '100%' }}>
-                    {mirrorActive ? (
-                      <button className="btn btn-danger" style={{ flex: 1 }} onClick={handleStopNativeMirror}>
-                        Stop Mirror
-                      </button>
-                    ) : (
-                      <button className="btn btn-primary" style={{ flex: 1 }} onClick={handleStartNativeMirror}>
-                        <MonitorSmartphone size={14} /> Start Screen Share
-                      </button>
-                    )}
-                  </div>
-
-                  {!mirrorTouchEnabled && (
-                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)', textAlign: 'center', lineHeight: 1.45 }}>
-                      Want to click &amp; swipe from your Mac? Turn ON <strong>Remote Touch Control</strong> inside DroidLink&apos;s SETUP card on your phone.
-                    </div>
-                  )}
-                </div>
-
-                <div className="stack-sm">
-                  <div className="card stack-sm">
-                    <h3 style={{ fontSize: 15 }}>Quick Controls</h3>
-                    <p style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.45 }}>
-                      Works even while your phone is locked or on the charger.
-                    </p>
-                    <div className="row-sm">
-                      <button
-                        className={`btn ${phoneRinging ? 'btn-danger' : 'btn-primary'}`}
-                        style={{ flex: 1 }}
-                        onClick={handleToggleFindPhone}
-                        disabled={!connected}
-                      >
-                        <Bell size={14} />
-                        {phoneRinging ? 'Stop Ringing' : 'Find My Phone (Ring Loud)'}
-                      </button>
-                    </div>
-                    <form className="row-sm" onSubmit={handleSendClipboardToPhone}>
-                      <input
-                        className="input"
-                        placeholder="Text to send to phone clipboard (or leave blank to send Mac's clipboard)"
-                        value={clipText}
-                        onChange={(e) => setClipText(e.target.value)}
-                      />
-                      <button className="btn btn-sm" type="submit" disabled={!connected}>
-                        <Copy size={12} /> Push
-                      </button>
-                    </form>
-                  </div>
-
-                  <div className="card stack-sm">
-                    <h3 style={{ fontSize: 15 }}>Live Screen Control</h3>
-                    <p style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.5 }}>
-                      Smooth mirror of your phone screen with touch, two-finger scroll, and live audio.
-                    </p>
-                    <div className="kv-row">
-                      <span>Quality</span>
-                      <span className="mono">HD · 30 FPS</span>
-                    </div>
-                    <div className="kv-row">
-                      <span>Resolution</span>
-                      <span className="mono">
-                        {mirrorMeta.width && mirrorMeta.height ? `${mirrorMeta.width}×${mirrorMeta.height}` : 'Auto'}
-                      </span>
-                    </div>
-                    <div className="kv-row">
-                      <span>Internet Needed</span>
-                      <span className="pill-ok">No (Same Wi-Fi)</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div className="screen-grid">
-                <div className="card stack-sm">
-                  <h3 style={{ fontSize: 15 }}>Pro Screen-Off Mode (scrcpy -S)</h3>
-                  <p style={{ fontSize: 13, color: 'var(--text-muted)', lineHeight: 1.5 }}>
-                    Powers OFF your phone&apos;s physical OLED panel while giving you 60 FPS control, keyboard typing, and passcode unlock from your Mac.
-                  </p>
-                  <div className="kv-row">
-                    <span>adb</span>
-                    <span className={tools.adb ? 'pill-ok' : 'pill-warn'}>
-                      {tools.adb ? 'Installed' : 'Missing'}
-                    </span>
-                  </div>
-                  <div className="kv-row">
-                    <span>scrcpy</span>
-                    <span className={tools.scrcpy ? 'pill-ok' : 'pill-warn'}>
-                      {tools.scrcpy ? 'Installed' : 'Not installed'}
-                    </span>
-                  </div>
-                  {!tools.scrcpy && (
-                    <div className="code-line">brew install scrcpy</div>
-                  )}
-                  <label className="row-sm" style={{ fontSize: 13, cursor: 'pointer', marginTop: 4 }}>
-                    <input
-                      type="checkbox"
-                      checked={turnScreenOff}
-                      onChange={(e) => setTurnScreenOff(e.target.checked)}
-                    />
-                    <span>Turn phone screen OFF while mirroring (<code>-S</code>)</span>
-                  </label>
-                  <div className="row-sm" style={{ marginTop: 6 }}>
-                    <button className="btn btn-primary" style={{ flex: 1 }} onClick={handleLaunchScrcpy}>
-                      <MonitorSmartphone size={14} />
-                      {scrcpyRunning ? 'scrcpy Running' : 'Launch Phone Screen'}
-                    </button>
-                    {scrcpyRunning && (
-                      <button className="btn btn-danger" onClick={handleStopScrcpy}>
-                        Stop
-                      </button>
-                    )}
-                  </div>
-                  <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
-                    Shortcuts: <strong>Left Cmd + O</strong> (screen off) · <strong>Left Cmd + Shift + O</strong> (screen on)
-                  </div>
-                </div>
-
-                <div className="card stack-sm">
-                  <div className="device-row">
-                    <h3 style={{ fontSize: 15 }}>Wireless Debugging</h3>
-                    <button className="btn btn-sm" onClick={handleAdbDiscover}>
-                      <RefreshCw size={12} /> Auto-Find Phone
-                    </button>
-                  </div>
-                  <p style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.45 }}>
-                    On Android: <strong>Developer Options → Wireless Debugging</strong>. Click <strong>Auto-Find</strong> to fill the IP &amp; port automatically.
-                  </p>
-                  <form className="row-sm" onSubmit={handleAdbConnect}>
-                    <input
-                      className="input"
-                      placeholder="Connect IP:PORT (e.g. 192.168.1.3:44855)"
-                      value={adbEndpoint}
-                      onChange={(e) => setAdbEndpoint(e.target.value)}
-                    />
-                    <button className="btn" type="submit">Connect</button>
-                  </form>
-                  {adbStatus && (
-                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{adbStatus}</div>
-                  )}
-
-                  <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, marginTop: 4 }} className="stack-sm">
-                    <div style={{ fontSize: 12, fontWeight: 600 }}>First-Time Pairing (6-digit code)</div>
-                    <form className="stack-sm" onSubmit={handleAdbPair}>
-                      <input
-                        className="input"
-                        style={{ width: '100%', minWidth: 0 }}
-                        placeholder="Pairing IP:PORT"
-                        value={adbPairEndpoint}
-                        onChange={(e) => setAdbPairEndpoint(e.target.value)}
-                      />
-                      <div className="row-sm" style={{ width: '100%' }}>
-                        <input
-                          className="input"
-                          style={{ flex: 1, minWidth: 0 }}
-                          placeholder="6-digit code"
-                          value={adbPairCode}
-                          onChange={(e) => setAdbPairCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                        />
-                        <button className="btn btn-primary" style={{ flexShrink: 0 }} type="submit">Pair</button>
-                      </div>
-                    </form>
-                    {adbPairStatus && (
-                      <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{adbPairStatus}</div>
-                    )}
-                  </div>
-
-                  {adbDevices.filter((d) => d.state === 'device').length > 0 && (
-                    <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
-                      {adbDevices
-                        .filter((d) => d.state === 'device')
-                        .slice(0, 2)
-                        .map((d) => (
-                          <div key={d.serial} className="mono">
-                            ● {d.model} — {d.serial}
-                          </div>
-                        ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
+          <ScreenControlTab
+            api={api}
+            connected={connected}
+            screenMode={screenMode}
+            setScreenMode={setScreenMode}
+            mirrorActive={mirrorActive}
+            mirrorTouchEnabled={mirrorTouchEnabled}
+            mirrorAudioAvailable={mirrorAudioAvailable}
+            mirrorAudioEnabled={mirrorAudioEnabled}
+            mirrorMeta={mirrorMeta}
+            phoneRinging={phoneRinging}
+            clipText={clipText}
+            setClipText={setClipText}
+            tools={tools}
+            turnScreenOff={turnScreenOff}
+            setTurnScreenOff={setTurnScreenOff}
+            scrcpyRunning={scrcpyRunning}
+            adbEndpoint={adbEndpoint}
+            setAdbEndpoint={setAdbEndpoint}
+            adbStatus={adbStatus}
+            adbPairEndpoint={adbPairEndpoint}
+            setAdbPairEndpoint={setAdbPairEndpoint}
+            adbPairCode={adbPairCode}
+            setAdbPairCode={setAdbPairCode}
+            adbPairStatus={adbPairStatus}
+            adbDevices={adbDevices}
+            onMirrorMeta={handleMirrorMeta}
+            onMirrorActiveChange={handleMirrorActiveChange}
+            onScreenInput={sendScreenInput}
+            onRequestKeyframe={handleRequestKeyframe}
+            onNotify={notify}
+            onToggleMirrorAudio={handleToggleMirrorAudio}
+            onStopNativeMirror={handleStopNativeMirror}
+            onStartNativeMirror={handleStartNativeMirror}
+            onToggleFindPhone={handleToggleFindPhone}
+            onSendClipboardToPhone={handleSendClipboardToPhone}
+            onLaunchScrcpy={handleLaunchScrcpy}
+            onStopScrcpy={handleStopScrcpy}
+            onAdbDiscover={handleAdbDiscover}
+            onAdbConnect={handleAdbConnect}
+            onAdbPair={handleAdbPair}
+          />
         )}
 
         {tab === 'pair' && (
-          <div className="content scrollable">
-            <div className="pair-grid">
-              <div className="card stack-sm" style={{ alignItems: 'center' }}>
-                <div className="qr-box" ref={qrBoxRef}>
-                  {qrPayload ? (
-                    <QRCodeSVG value={qrPayload} size={208} level="M" />
-                  ) : (
-                    <span style={{ color: '#111', fontSize: 12 }}>Loading QR...</span>
-                  )}
-                </div>
-                <p style={{ fontSize: 12, color: 'var(--text-muted)', textAlign: 'center' }}>
-                  Scan with the <strong>DroidLink</strong> Android app, or save and send the QR image to upload it.
-                </p>
-                <div className="row-sm">
-                  <button className="btn btn-sm btn-primary" onClick={handleSaveQrPng} disabled={!qrPayload}>
-                    <Download size={12} /> Save QR PNG
-                  </button>
-                  <button className="btn btn-sm" onClick={handleRotateToken}>
-                    <RefreshCw size={12} /> Regenerate QR
-                  </button>
-                </div>
-              </div>
-
-              <div className="card stack-sm">
-                <h3 style={{ fontSize: 15 }}>Connection Details</h3>
-                <div className="kv-row" style={{ gap: 10 }}>
-                  <span>Desktop Name</span>
-                  <form className="row-sm" style={{ flex: 1, maxWidth: 280 }} onSubmit={handleSaveDesktopName}>
-                    <input
-                      className="input"
-                      style={{ padding: '5px 10px', fontSize: 12.5 }}
-                      placeholder="e.g. Ganesh's Mac"
-                      value={desktopNameDraft}
-                      onChange={(e) => setDesktopNameDraft(e.target.value)}
-                    />
-                    <button className="btn btn-sm btn-primary" type="submit">
-                      Save
-                    </button>
-                  </form>
-                </div>
-                {connected && activeDeviceId && (
-                  <div className="kv-row" style={{ gap: 10 }}>
-                    <span>Active Phone Name</span>
-                    <form className="row-sm" style={{ flex: 1, maxWidth: 280 }} onSubmit={handleSavePhoneName}>
-                      <input
-                        className="input"
-                        style={{ padding: '5px 10px', fontSize: 12.5 }}
-                        placeholder="e.g. Mom's Phone"
-                        value={phoneNameDraft}
-                        onChange={(e) => setPhoneNameDraft(e.target.value)}
-                      />
-                      <button className="btn btn-sm" type="submit">
-                        Rename
-                      </button>
-                    </form>
-                  </div>
-                )}
-                <div className="kv-row">
-                  <span>Network / QR IP</span>
-                  <div className="row-sm" style={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                    {(pairing?.addresses || []).map((a) => (
-                      <button
-                        key={a.address}
-                        className={`btn btn-sm ${qrHost === a.address ? 'btn-primary' : ''}`}
-                        onClick={() => setSelectedHost(a.address)}
-                      >
-                        {a.label || a.name}: {a.address}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="kv-row">
-                  <span>WebSocket URL</span>
-                  <span className="mono">
-                    {pairing ? `ws://${qrHost}:${pairing.port}` : '—'}
-                  </span>
-                </div>
-                <div className="kv-row">
-                  <span>Pairing Token</span>
-                  <span className="mono" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    {pairing ? `${pairing.token.slice(0, 12)}…` : '—'}
-                    {pairing && (
-                      <button className="btn btn-sm" onClick={() => handleCopy(pairing.token)}>
-                        <Copy size={11} />
-                      </button>
-                    )}
-                  </span>
-                </div>
-                <div className="kv-row">
-                  <span>Phone Status</span>
-                  <span className={connected ? 'pill-ok' : 'pill-warn'}>
-                    {connected
-                      ? `${devices.length} connected (Active: ${clientInfo?.deviceName})`
-                      : 'Waiting for phone'}
-                  </span>
-                </div>
-                <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, marginTop: 4 }} className="stack-sm">
-                  <div className="device-row">
-                    <span style={{ fontSize: 12.5, fontWeight: 700 }}>Remote Connection</span>
-                    <span className={relayStatus.connected ? 'pill-ok' : 'pill-muted'}>
-                      {relayStatus.status === 'Connected (E2EE)' ? 'Connected' : (relayStatus.status || 'Off')}
-                    </span>
-                  </div>
-                  <form className="row-sm" onSubmit={handleSaveRelayUrl}>
-                    <input
-                      className="input"
-                      placeholder="Paste remote link URL (optional)"
-                      value={relayUrlDraft}
-                      onChange={(e) => setRelayUrlDraft(e.target.value)}
-                    />
-                    <button className="btn btn-sm btn-primary" type="submit">
-                      Save
-                    </button>
-                  </form>
-                  <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.4 }}>
-                    Optional link to stay connected on mobile data or any Wi-Fi. Same Wi-Fi always connects directly.
-                  </div>
-                </div>
-                <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, marginTop: 4 }} className="stack-sm">
-                  <div style={{ fontSize: 12.5, fontWeight: 700 }}>Away Mode (Access Mac from Phone)</div>
-                  <label className="row-sm" style={{ fontSize: 12.5, cursor: 'pointer' }}>
-                    <input
-                      type="checkbox"
-                      checked={allowRemoteFiles}
-                      onChange={async (e) => {
-                        const next = e.target.checked;
-                        setAllowRemoteFiles(next);
-                        await api?.setAllowMacFiles?.(next);
-                        notify(next ? 'Phones can browse Mac home folders' : 'Remote Mac file browsing turned OFF');
-                      }}
-                    />
-                    <span>Allow phone to browse Desktop, Documents &amp; Downloads</span>
-                  </label>
-                  <label className="row-sm" style={{ fontSize: 12.5, cursor: 'pointer' }}>
-                    <input
-                      type="checkbox"
-                      checked={keepAwake}
-                      onChange={async (e) => {
-                        const next = e.target.checked;
-                        setKeepAwake(next);
-                        await api?.setKeepAwake?.(next);
-                        notify(next ? 'Mac will stay awake while you are away' : 'Normal Mac sleep restored');
-                      }}
-                    />
-                    <span>Keep Mac awake while DroidLink is open</span>
-                  </label>
-                  <button
-                    className="btn btn-sm"
-                    onClick={() => api?.openPrivacySettings?.()}
-                    title="Enable Desktop / Documents access for Terminal or DroidLink"
-                  >
-                    Open macOS Folder Permissions
-                  </button>
-                </div>
-                <div className="note-box">
-                  <strong>Oppo F19 Pro (ColorOS) Setup:</strong> After installing the companion APK, set Battery →{' '}
-                  <strong>Allow background activity</strong> and lock the app in Recents so ColorOS never kills the
-                  live connection.
-                </div>
-              </div>
-            </div>
-          </div>
+          <PairTab
+            api={api}
+            pairing={pairing}
+            qrHost={qrHost}
+            qrPayload={qrPayload}
+            selectedHost={selectedHost}
+            setSelectedHost={setSelectedHost}
+            connected={connected}
+            activeDeviceId={activeDeviceId}
+            devices={devices}
+            clientInfo={clientInfo}
+            desktopNameDraft={desktopNameDraft}
+            setDesktopNameDraft={setDesktopNameDraft}
+            phoneNameDraft={phoneNameDraft}
+            setPhoneNameDraft={setPhoneNameDraft}
+            relayUrlDraft={relayUrlDraft}
+            setRelayUrlDraft={setRelayUrlDraft}
+            relayStatus={relayStatus}
+            allowRemoteFiles={allowRemoteFiles}
+            setAllowRemoteFiles={setAllowRemoteFiles}
+            keepAwake={keepAwake}
+            setKeepAwake={setKeepAwake}
+            launchAtLogin={launchAtLogin}
+            setLaunchAtLogin={setLaunchAtLogin}
+            isPackaged={isPackaged}
+            onSaveDesktopName={handleSaveDesktopName}
+            onSavePhoneName={handleSavePhoneName}
+            onSaveRelayUrl={handleSaveRelayUrl}
+            onRotateToken={handleRotateToken}
+            onCopy={handleCopy}
+            onNotify={notify}
+          />
         )}
       </main>
 
@@ -3672,84 +2066,23 @@ export default function App() {
         />
       )}
 
-      {selectedContact && (() => {
-        const digits = (selectedContact.number || '').replace(/\D/g, '');
-        const matchKey = digits.length > 10 ? digits.slice(-10) : digits;
-        const smsCount = messages.filter((m) => {
-          const md = (m.address || '').replace(/\D/g, '');
-          return matchKey && md.endsWith(matchKey);
-        }).length;
-        const callCount = calls.filter((c) => {
-          const cd = (c.number || '').replace(/\D/g, '');
-          return matchKey && cd.endsWith(matchKey);
-        }).length;
-        const initial = (selectedContact.name || '#').trim().charAt(0).toUpperCase();
-        return (
-          <div className="modal-backdrop" onClick={() => setSelectedContact(null)}>
-            <div className="modal-card" style={{ width: 'min(400px, 92vw)' }} onClick={(e) => e.stopPropagation()}>
-              <div className="device-row" style={{ alignItems: 'flex-start', gap: 12 }}>
-                <div className="row-sm" style={{ gap: 12, alignItems: 'center' }}>
-                  <span className="contact-avatar" style={{ width: 48, height: 48, fontSize: 19 }}>
-                    {initial}
-                  </span>
-                  <div>
-                    <h3 style={{ fontSize: 16, lineHeight: 1.3 }}>{selectedContact.name}</h3>
-                    <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
-                      {callCount} call{callCount === 1 ? '' : 's'} · {smsCount} message{smsCount === 1 ? '' : 's'}
-                    </div>
-                  </div>
-                </div>
-                <button className="btn btn-sm" onClick={() => setSelectedContact(null)} title="Close">
-                  <X size={14} />
-                </button>
-              </div>
-
-              <div className="kv-row" style={{ padding: '10px 12px', borderRadius: 12, background: 'rgba(246, 239, 233, 0.72)' }}>
-                <div>
-                  <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Phone Number</div>
-                  <div className="mono" style={{ fontSize: 14, fontWeight: 700, marginTop: 2 }}>
-                    {selectedContact.number}
-                  </div>
-                </div>
-                <button
-                  className="btn btn-sm"
-                  onClick={() => handleCopy(selectedContact.number)}
-                  title="Copy phone number"
-                >
-                  {copiedOtp === selectedContact.number ? <Check size={13} /> : <Copy size={13} />}
-                  {copiedOtp === selectedContact.number ? 'Copied' : 'Copy'}
-                </button>
-              </div>
-
-              <div className="row-sm">
-                <button
-                  className="btn btn-primary"
-                  style={{ flex: 1 }}
-                  onClick={() => {
-                    const c = selectedContact;
-                    setSelectedContact(null);
-                    handlePlaceCall(c.number, c.name);
-                  }}
-                >
-                  <Phone size={14} /> Call
-                </button>
-                <button
-                  className="btn"
-                  style={{ flex: 1 }}
-                  onClick={() => {
-                    const c = selectedContact;
-                    setSelectedContact(null);
-                    openContactThread(c.name, c.number);
-                    setTab('messages');
-                  }}
-                >
-                  <MessageSquare size={14} /> Message
-                </button>
-              </div>
-            </div>
-          </div>
-        );
-      })()}
+      <ContactDetailsModal
+        contact={selectedContact}
+        messages={messages}
+        calls={calls}
+        copiedOtp={copiedOtp}
+        onCopy={handleCopy}
+        onClose={() => setSelectedContact(null)}
+        onCall={(c) => {
+          setSelectedContact(null);
+          handlePlaceCall(c.number, c.name);
+        }}
+        onMessage={(c) => {
+          setSelectedContact(null);
+          openContactThread(c.name, c.number);
+          setTab('messages');
+        }}
+      />
 
       {toast && <div className="toast">{toast}</div>}
     </div>
