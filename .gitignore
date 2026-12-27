@@ -29,6 +29,7 @@ android/captures/
 *.class
 *.keystore
 *.jks
+android/keystore.properties
 
 # IDEs
 .idea/
