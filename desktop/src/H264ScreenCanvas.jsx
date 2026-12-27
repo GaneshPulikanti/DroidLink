@@ -68,6 +68,7 @@ const H264ScreenCanvas = React.memo(function H264ScreenCanvas({
   const activeNotifiedRef = useRef(false);
   const lastMetaRef = useRef({ width: 0, height: 0, fps: 0 });
   const lastKeyframeReqRef = useRef(0);
+  const lastWheelRef = useRef(0);
 
   const [hasFrame, setHasFrame] = useState(false);
   const [ripples, setRipples] = useState([]);
@@ -350,19 +351,48 @@ const H264ScreenCanvas = React.memo(function H264ScreenCanvas({
     };
   }, [api, supported]);
 
+  // Computes normalized (0..1, 0..1) coordinates inside the ACTUAL rendered video frame,
+  // excluding any letterbox/pillarbox bars created by object-fit: contain (e.g. landscape).
   const getNormalizedPoint = (e) => {
-    const rect = e.currentTarget.getBoundingClientRect();
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
-    return {
-      x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
-      y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
-    };
+
+    const fw = canvas.width || rect.width;
+    const fh = canvas.height || rect.height;
+    const frameRatio = fw / fh;
+    const boxRatio = rect.width / rect.height;
+
+    let renderW = rect.width;
+    let renderH = rect.height;
+    let offsetX = 0;
+    let offsetY = 0;
+
+    if (frameRatio > boxRatio) {
+      // Letterboxed top/bottom
+      renderH = rect.width / frameRatio;
+      offsetY = (rect.height - renderH) / 2;
+    } else {
+      // Pillarboxed left/right
+      renderW = rect.height * frameRatio;
+      offsetX = (rect.width - renderW) / 2;
+    }
+
+    const x = Math.max(0, Math.min(1, (e.clientX - rect.left - offsetX) / renderW));
+    const y = Math.max(0, Math.min(1, (e.clientY - rect.top - offsetY) / renderH));
+    // Also return percentage inside the canvas box so tap ripple sits exactly under cursor
+    const rippleX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const rippleY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+    return { x, y, rippleX, rippleY };
   };
 
   const handlePointerDown = (e) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
     e.preventDefault();
-    if (!activeRef.current || !touchEnabledRef.current) {
-      if (activeRef.current && !touchEnabledRef.current) {
+    const isLive = activeRef.current || hasFrameRef.current;
+    if (!isLive || !touchEnabledRef.current) {
+      if (isLive && !touchEnabledRef.current) {
         onNotifyRef.current?.('Enable "Remote Touch Control" in DroidLink SETUP on your phone');
       }
       return;
@@ -374,22 +404,26 @@ const H264ScreenCanvas = React.memo(function H264ScreenCanvas({
     } catch {
       // ignore
     }
-    spawnRipple(pt.x, pt.y);
-    dragStartRef.current = { ...pt, t: Date.now() };
+    spawnRipple(pt.rippleX, pt.rippleY);
+    dragStartRef.current = { x: pt.x, y: pt.y, t: Date.now() };
   };
 
   const handlePointerUp = (e) => {
     e.preventDefault();
     const start = dragStartRef.current;
     dragStartRef.current = null;
-    if (!start || !activeRef.current || !touchEnabledRef.current) return;
+    const isLive = activeRef.current || hasFrameRef.current;
+    if (!start || !isLive || !touchEnabledRef.current) return;
     const end = getNormalizedPoint(e);
     if (!end) return;
     const dist = Math.hypot(end.x - start.x, end.y - start.y);
-    if (dist < 0.025) {
-      onInputRef.current?.({ action: 'tap', x: end.x, y: end.y });
+    const heldMs = Date.now() - start.t;
+    if (dist < 0.022) {
+      // Quick click -> crisp 55ms tap; hold > 350ms -> real long-press on phone
+      const durationMs = heldMs > 350 ? Math.min(1200, heldMs) : 55;
+      onInputRef.current?.({ action: 'tap', x: end.x, y: end.y, durationMs });
     } else {
-      const durationMs = Math.max(110, Math.min(900, Date.now() - start.t));
+      const durationMs = Math.max(120, Math.min(900, heldMs));
       onInputRef.current?.({
         action: 'swipe',
         x1: start.x,
@@ -400,6 +434,36 @@ const H264ScreenCanvas = React.memo(function H264ScreenCanvas({
       });
     }
   };
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return undefined;
+    const onNativeWheel = (e) => {
+      const isLive = activeRef.current || hasFrameRef.current;
+      if (!isLive || !touchEnabledRef.current) return;
+      if (Math.abs(e.deltaY) < 8 && Math.abs(e.deltaX) < 8) return;
+      e.preventDefault();
+      const now = Date.now();
+      if (now - lastWheelRef.current < 140) return;
+      lastWheelRef.current = now;
+      const pt = getNormalizedPoint(e);
+      if (!pt) return;
+      const swipeDistY = Math.max(-0.28, Math.min(0.28, -e.deltaY * 0.0022));
+      const swipeDistX = Math.max(-0.28, Math.min(0.28, -e.deltaX * 0.0022));
+      const y1 = Math.max(0.15, Math.min(0.85, pt.y));
+      const x1 = Math.max(0.15, Math.min(0.85, pt.x));
+      onInputRef.current?.({
+        action: 'swipe',
+        x1,
+        y1,
+        x2: Math.max(0.05, Math.min(0.95, x1 + swipeDistX)),
+        y2: Math.max(0.05, Math.min(0.95, y1 + swipeDistY)),
+        durationMs: 160,
+      });
+    };
+    canvas.addEventListener('wheel', onNativeWheel, { passive: false });
+    return () => canvas.removeEventListener('wheel', onNativeWheel);
+  }, [hasFrame]);
 
   return (
     <div className="mirror-stage">

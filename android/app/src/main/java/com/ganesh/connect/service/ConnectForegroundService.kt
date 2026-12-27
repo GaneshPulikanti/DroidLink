@@ -441,7 +441,8 @@ class ConnectForegroundService : Service() {
             "tap" -> {
                 val x = payload.get("x")?.asFloat ?: return
                 val y = payload.get("y")?.asFloat ?: return
-                svc.performTap(x, y, ack)
+                val dur = if (payload.has("durationMs")) payload.get("durationMs").asLong else 55L
+                svc.performTap(x, y, dur, ack)
             }
             "swipe" -> {
                 val x1 = payload.get("x1")?.asFloat ?: return
