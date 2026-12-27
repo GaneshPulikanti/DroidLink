@@ -1573,7 +1573,7 @@ export default function App() {
     if (!res.ok) {
       notify(res.error);
     } else {
-      notify('Check your phone and tap "Start now" to mirror (no Developer Options!)');
+      notify('Tap "Start now" on your phone to begin.');
     }
   };
 
@@ -1645,7 +1645,7 @@ export default function App() {
     const res = await api.setRelayUrl(relayUrlDraft.trim());
     if (res?.ok) {
       setPairing(res.pairing);
-      notify(res.relayUrl ? 'E2EE Relay saved — re-scan QR or reconnect on Wi-Fi!' : 'E2EE Relay turned OFF');
+      notify(res.relayUrl ? 'Remote link saved — reconnect to sync!' : 'Remote link turned OFF');
     } else {
       notify(res?.error || 'Invalid relay URL');
     }
@@ -1758,11 +1758,11 @@ export default function App() {
                   type="button"
                   className={`device-switch-pill ${d.deviceId === activeDeviceId ? 'active' : ''}`}
                   onClick={() => handleSwitchDevice(d.deviceId)}
-                  title={`${d.deviceName} (${d.transport === 'relay' ? 'E2EE Relay' : d.remoteIp})`}
+                  title={d.deviceName}
                 >
                   <span className="status-dot online" style={{ width: 6, height: 6 }} />
                   <span className="dash-preview">{d.deviceName}</span>
-                  <span className="device-switch-tag">{d.transport === 'relay' ? 'Relay' : 'LAN'}</span>
+                  <span className="device-switch-tag">{d.transport === 'relay' ? 'Away' : 'Wi-Fi'}</span>
                 </button>
               ))}
             </div>
@@ -2968,13 +2968,13 @@ export default function App() {
                 className={`btn btn-sm ${screenMode === 'native' ? 'btn-primary' : ''}`}
                 onClick={() => setScreenMode('native')}
               >
-                Standard (No Dev Options)
+                Standard
               </button>
               <button
                 className={`btn btn-sm ${screenMode === 'scrcpy' ? 'btn-primary' : ''}`}
                 onClick={() => setScreenMode('scrcpy')}
               >
-                Pro Screen-Off (scrcpy -S)
+                Screen-Off Mode
               </button>
             </div>
 
@@ -2983,7 +2983,7 @@ export default function App() {
                 <div className="card mirror-viewer-card">
                   <div className="device-row" style={{ width: '100%' }}>
                     <div className="row-sm">
-                      <h3 style={{ fontSize: 15 }}>Native Phone Screen</h3>
+                      <h3 style={{ fontSize: 15 }}>Phone Screen</h3>
                       <span className={mirrorActive ? 'pill-ok' : 'pill-muted'}>
                         {mirrorActive
                           ? `LIVE${mirrorMeta.fps ? ` · ${mirrorMeta.fps} FPS` : ''}`
@@ -2991,7 +2991,7 @@ export default function App() {
                       </span>
                     </div>
                     <span className={mirrorTouchEnabled ? 'pill-ok' : 'pill-warn'}>
-                      {mirrorTouchEnabled ? 'Touch Control: ON' : 'Banking-Safe (View-Only)'}
+                      {mirrorTouchEnabled ? 'Touch ON' : 'View Only'}
                     </span>
                   </div>
 
@@ -3061,7 +3061,7 @@ export default function App() {
                       </button>
                     ) : (
                       <button className="btn btn-primary" style={{ flex: 1 }} onClick={handleStartNativeMirror}>
-                        <MonitorSmartphone size={14} /> Start Mirror (No Wireless Debugging)
+                        <MonitorSmartphone size={14} /> Start Screen Share
                       </button>
                     )}
                   </div>
@@ -3075,9 +3075,9 @@ export default function App() {
 
                 <div className="stack-sm">
                   <div className="card stack-sm">
-                    <h3 style={{ fontSize: 15 }}>Screen-Off Tools (Works While Locked!)</h3>
+                    <h3 style={{ fontSize: 15 }}>Quick Controls</h3>
                     <p style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.45 }}>
-                      Works even when your phone is forgotten at home, locked, and on the charger — no Developer Options needed.
+                      Works even while your phone is locked or on the charger.
                     </p>
                     <div className="row-sm">
                       <button
@@ -3104,30 +3104,23 @@ export default function App() {
                   </div>
 
                   <div className="card stack-sm">
-                    <h3 style={{ fontSize: 15 }}>Standard Mode — Hardware H.264</h3>
+                    <h3 style={{ fontSize: 15 }}>Live Screen Control</h3>
                     <p style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.5 }}>
-                      Zero-copy <strong>MediaCodec H.264</strong> decoded on Mac hardware via <strong>WebCodecs VideoDecoder</strong> — crisp video with <strong>Developer Options OFF</strong>.
+                      Smooth mirror of your phone screen with touch, two-finger scroll, and live audio.
                     </p>
                     <div className="kv-row">
-                      <span>Developer Options</span>
-                      <span className="pill-ok">Not required</span>
-                    </div>
-                    <div className="kv-row">
-                      <span>Codec / Bitrate</span>
-                      <span className="mono">H.264 · 2.5 Mbps · 30 FPS</span>
+                      <span>Quality</span>
+                      <span className="mono">HD · 30 FPS</span>
                     </div>
                     <div className="kv-row">
                       <span>Resolution</span>
                       <span className="mono">
-                        {mirrorMeta.width && mirrorMeta.height ? `${mirrorMeta.width}×${mirrorMeta.height}` : 'Auto (up to 1280p)'}
+                        {mirrorMeta.width && mirrorMeta.height ? `${mirrorMeta.width}×${mirrorMeta.height}` : 'Auto'}
                       </span>
                     </div>
                     <div className="kv-row">
-                      <span>Internet Required</span>
-                      <span className="pill-ok">No (Local Wi-Fi / Hotspot)</span>
-                    </div>
-                    <div className="note-box">
-                      Need to <strong>unlock your passcode with the physical phone screen turned OFF</strong>? Switch to <strong>Pro Screen-Off (scrcpy -S)</strong> above.
+                      <span>Internet Needed</span>
+                      <span className="pill-ok">No (Same Wi-Fi)</span>
                     </div>
                   </div>
                 </div>
@@ -3343,15 +3336,15 @@ export default function App() {
                 </div>
                 <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, marginTop: 4 }} className="stack-sm">
                   <div className="device-row">
-                    <span style={{ fontSize: 12.5, fontWeight: 700 }}>Built-in E2EE Relay (No Tailscale)</span>
+                    <span style={{ fontSize: 12.5, fontWeight: 700 }}>Remote Connection</span>
                     <span className={relayStatus.connected ? 'pill-ok' : 'pill-muted'}>
-                      {relayStatus.status || 'Off'}
+                      {relayStatus.status === 'Connected (E2EE)' ? 'Connected' : (relayStatus.status || 'Off')}
                     </span>
                   </div>
                   <form className="row-sm" onSubmit={handleSaveRelayUrl}>
                     <input
                       className="input"
-                      placeholder="wss://your-relay.fly.dev (blank = LAN/Tailscale only)"
+                      placeholder="Paste remote link URL (optional)"
                       value={relayUrlDraft}
                       onChange={(e) => setRelayUrlDraft(e.target.value)}
                     />
@@ -3360,7 +3353,7 @@ export default function App() {
                     </button>
                   </form>
                   <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.4 }}>
-                    Deploy <code>relay/</code> once on Fly.io / Render / Railway (free) so <strong>all phones work on Jio/Airtel 5G or any Wi-Fi with zero extra apps</strong>. Same Wi-Fi still connects directly offline!
+                    Optional link to stay connected on mobile data or any Wi-Fi. Same Wi-Fi always connects directly.
                   </div>
                 </div>
                 <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, marginTop: 4 }} className="stack-sm">

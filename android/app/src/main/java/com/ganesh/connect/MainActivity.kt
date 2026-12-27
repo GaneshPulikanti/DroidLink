@@ -547,7 +547,7 @@ private fun ConnectFoxApp(
             feedback = "Connect to your Mac first before sending files."
             return@rememberLauncherForActivityResult
         }
-        feedback = if (viaRelay) "Sending ${uris.size} file(s) via E2EE Relay..." else "Sending ${uris.size} file(s) to Mac..."
+        feedback = "Sending ${uris.size} file(s)..."
         scope.launch(Dispatchers.IO) {
             var okCount = 0
             var lastErr: String? = null
@@ -883,7 +883,7 @@ private fun ConnectFoxApp(
                         )
                         Spacer(modifier = Modifier.height(12.dp))
                         ChecklistRow(
-                            label = if (touchControlOk) "Remote Touch Control (Tap to pause for Banking)" else "Remote Touch Control (OFF · Banking-Safe)",
+                            label = if (touchControlOk) "Remote Touch (Tap to pause)" else "Remote Touch (Paused)",
                             checked = touchControlOk,
                             onClick = {
                                 if (touchControlOk && RemoteControlAccessibilityService.pauseForBanking()) {
@@ -896,7 +896,7 @@ private fun ConnectFoxApp(
                         )
                         Spacer(modifier = Modifier.height(12.dp))
                         ChecklistRow(
-                            label = "All Files Access (for Mac File Browser)",
+                            label = "All Files Access",
                             checked = allFilesOk,
                             onClick = {
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -980,7 +980,7 @@ private fun ConnectFoxApp(
                                     text = if (connected) {
                                         "Syncing SMS, calls & notifications with $desktopName."
                                     } else {
-                                        feedback.ifBlank { "Turn off Developer Options anytime — DroidLink works without it!" }
+                                        feedback.ifBlank { "Everything is ready — open your computer app to sync." }
                                     },
                                     color = FoxInk,
                                     fontSize = 14.sp,
@@ -1088,9 +1088,9 @@ private fun ConnectFoxApp(
                     )
                     Text(
                         text = if (connected) {
-                            macBatteryText.ifBlank { "Works over Wi-Fi & 5G E2EE Relay" }
+                            macBatteryText.ifBlank { "Browse files from your computer" }
                         } else {
-                            "Connect to your Mac first"
+                            "Connect to your computer first"
                         },
                         color = SubtleText,
                         fontSize = 12.5.sp,
@@ -1349,14 +1349,14 @@ private fun ConnectFoxApp(
 
                     PastelCard {
                         Text(
-                            text = "Oppo / ColorOS Tip",
+                            text = "Background Tip",
                             color = FoxInk,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Lock DroidLink in Recents so ColorOS never stops SMS or call syncing. Once installed, you can turn Developer Options completely OFF for banking & UPI apps.",
+                            text = "Lock DroidLink in Recents so SMS and call sync stay active in the background.",
                             color = SubtleText,
                             fontSize = 13.sp,
                             lineHeight = 19.sp
@@ -1428,7 +1428,7 @@ private fun ConnectFoxApp(
                         OutlinedTextField(
                             value = host,
                             onValueChange = { host = it },
-                            label = { Text("Mac IP (Wi-Fi or Tailscale)") },
+                            label = { Text("Computer Address") },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),

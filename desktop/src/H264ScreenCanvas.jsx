@@ -43,6 +43,7 @@ const H264ScreenCanvas = React.memo(function H264ScreenCanvas({
   onRequestKeyframe,
   onNotify,
 }) {
+  const stageRef = useRef(null);
   const canvasRef = useRef(null);
   const ctxRef = useRef(null);
   const decoderRef = useRef(null);
@@ -435,23 +436,26 @@ const H264ScreenCanvas = React.memo(function H264ScreenCanvas({
     }
   };
 
+  // Lock ALL trackpad wheel/inertia scrolling inside the phone bezel so scrolling
+  // your phone NEVER scrolls the outer Mac window!
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return undefined;
+    const stage = stageRef.current;
+    if (!stage) return undefined;
     const onNativeWheel = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
       const isLive = activeRef.current || hasFrameRef.current;
       if (!isLive || !touchEnabledRef.current) return;
-      if (Math.abs(e.deltaY) < 8 && Math.abs(e.deltaX) < 8) return;
-      e.preventDefault();
+      if (Math.abs(e.deltaY) < 6 && Math.abs(e.deltaX) < 6) return;
       const now = Date.now();
-      if (now - lastWheelRef.current < 140) return;
+      if (now - lastWheelRef.current < 150) return;
       lastWheelRef.current = now;
-      const pt = getNormalizedPoint(e);
-      if (!pt) return;
-      const swipeDistY = Math.max(-0.28, Math.min(0.28, -e.deltaY * 0.0022));
-      const swipeDistX = Math.max(-0.28, Math.min(0.28, -e.deltaX * 0.0022));
-      const y1 = Math.max(0.15, Math.min(0.85, pt.y));
-      const x1 = Math.max(0.15, Math.min(0.85, pt.x));
+      const canvas = canvasRef.current;
+      const pt = canvas ? getNormalizedPoint({ currentTarget: canvas, clientX: e.clientX, clientY: e.clientY }) : null;
+      const x1 = Math.max(0.15, Math.min(0.85, pt?.x ?? 0.5));
+      const y1 = Math.max(0.15, Math.min(0.85, pt?.y ?? 0.5));
+      const swipeDistY = Math.max(-0.28, Math.min(0.28, -e.deltaY * 0.0024));
+      const swipeDistX = Math.max(-0.28, Math.min(0.28, -e.deltaX * 0.0024));
       onInputRef.current?.({
         action: 'swipe',
         x1,
@@ -461,17 +465,17 @@ const H264ScreenCanvas = React.memo(function H264ScreenCanvas({
         durationMs: 160,
       });
     };
-    canvas.addEventListener('wheel', onNativeWheel, { passive: false });
-    return () => canvas.removeEventListener('wheel', onNativeWheel);
-  }, [hasFrame]);
+    stage.addEventListener('wheel', onNativeWheel, { passive: false });
+    return () => stage.removeEventListener('wheel', onNativeWheel);
+  }, []);
 
   return (
-    <div className="mirror-stage">
+    <div className="mirror-stage" ref={stageRef}>
       {!supported ? (
         <div className="mirror-empty">
-          <div style={{ fontWeight: 600, fontSize: 14 }}>WebCodecs Unavailable</div>
+          <div style={{ fontWeight: 600, fontSize: 14 }}>Screen Preview Unavailable</div>
           <div style={{ fontSize: 12, color: 'var(--text-muted)', maxWidth: 240 }}>
-            Please update Electron to enable hardware WebCodecs screen mirroring.
+            Please update DroidLink to view your phone screen.
           </div>
         </div>
       ) : (
@@ -498,9 +502,9 @@ const H264ScreenCanvas = React.memo(function H264ScreenCanvas({
       {supported && !hasFrame && (
         <div className="mirror-empty">
           <MonitorSmartphone size={36} style={{ opacity: 0.45 }} />
-          <div style={{ fontWeight: 600, fontSize: 14 }}>HD Hardware H.264 — No Developer Options</div>
+          <div style={{ fontWeight: 600, fontSize: 14 }}>Live Phone Screen</div>
           <div style={{ fontSize: 12, color: 'var(--text-muted)', maxWidth: 250 }}>
-            Click <strong>Start Mirror</strong> below (or tap <strong>Share Screen to Mac</strong> on your phone).
+            Click <strong>Start Screen Share</strong> below to view and control your phone.
           </div>
         </div>
       )}

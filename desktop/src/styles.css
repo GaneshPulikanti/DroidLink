@@ -951,6 +951,8 @@ button, input, textarea {
   justify-content: center;
   overflow: hidden;
   user-select: none;
+  overscroll-behavior: contain;
+  touch-action: none;
   margin: 2px auto;
   box-shadow:
     0 14px 32px rgba(46, 36, 56, 0.22),
@@ -963,6 +965,7 @@ button, input, textarea {
   display: block;
   object-fit: contain;
   touch-action: none;
+  overscroll-behavior: contain;
 }
 
 .mirror-interactive {
