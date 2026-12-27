@@ -284,6 +284,11 @@ export default function DeviceMapCard({
       </div>
 
       <div className="card" style={{ padding: 10 }}>
+        {phoneLocError && (
+          <div className="note-box" style={{ marginBottom: 10 }}>
+            <strong>Phone location unavailable:</strong> {phoneLocError}
+          </div>
+        )}
         <div
           ref={mapElRef}
           className={`dl-map-canvas ${pinMode ? 'pin-cursor' : ''}`}

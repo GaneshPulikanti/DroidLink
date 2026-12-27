@@ -122,6 +122,35 @@ object LocationHelper {
         }
 
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val systemLocationOn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try { lm.isLocationEnabled } catch (_: Exception) { true }
+        } else {
+            try {
+                lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                    lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+            } catch (_: Exception) {
+                true
+            }
+        }
+        if (!systemLocationOn) {
+            val saved = loadCoords(context, "phone")
+            val payload = if (saved != null) {
+                toMap(saved) + mapOf(
+                    "stale" to true,
+                    "locationServicesOff" to true,
+                    "error" to "Phone Location (GPS) switch is OFF — turn ON Location in Quick Settings."
+                )
+            } else {
+                mapOf(
+                    "permissionGranted" to true,
+                    "locationServicesOff" to true,
+                    "error" to "Phone Location (GPS) switch is OFF — turn ON Location in Quick Settings."
+                )
+            }
+            onResult(payload)
+            return
+        }
+
         val providers = listOf(
             LocationManager.GPS_PROVIDER,
             LocationManager.NETWORK_PROVIDER,

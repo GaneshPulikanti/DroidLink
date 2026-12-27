@@ -694,10 +694,17 @@ private fun ConnectFoxApp(
                                 } else if (!bgLocationOk && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                                     bgLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
                                 } else {
-                                    LocationHelper.fetchPhoneLocation(context) { loc ->
-                                        ConnectSocketClient.send("phone_location", loc)
+                                    val lm = context.getSystemService(Context.LOCATION_SERVICE) as android.location.LocationManager
+                                    val sysOn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) lm.isLocationEnabled else true
+                                    if (!sysOn) {
+                                        feedback = "Turn ON the phone's Location switch!"
+                                        context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                                    } else {
+                                        LocationHelper.fetchPhoneLocation(context) { loc ->
+                                            ConnectSocketClient.send("phone_location", loc)
+                                        }
+                                        feedback = "Sent fresh phone location to Mac!"
                                     }
-                                    feedback = "Sent fresh phone location to Mac!"
                                 }
                             }
                         )
