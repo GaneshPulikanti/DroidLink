@@ -71,6 +71,10 @@ class ScreenMirrorService : Service() {
 
     @Volatile
     private var keyframeRequested = false
+    @Volatile
+    private var streamPaused = false
+    @Volatile
+    private var wasStreamingBeforeDisconnect = false
     private var cachedConfig: ByteArray? = null
     private var captureWidth = 0
     private var captureHeight = 0
@@ -86,8 +90,14 @@ class ScreenMirrorService : Service() {
     }
 
     private val statusListener: (Boolean, String) -> Unit = { connected, _ ->
-        if (!connected && isRunning) {
-            stopMirroring("disconnected")
+        if (!connected && isSessionAlive && !streamPaused) {
+            // Keep MediaProjection alive in zero-bandwidth Standby so reconnecting
+            // never forces the user to tap "Start now" again!
+            wasStreamingBeforeDisconnect = true
+            pauseMirroring("standby_disconnected")
+        } else if (connected && isSessionAlive && streamPaused && wasStreamingBeforeDisconnect) {
+            wasStreamingBeforeDisconnect = false
+            resumeMirroring("auto_resumed")
         }
     }
 
@@ -103,10 +113,20 @@ class ScreenMirrorService : Service() {
                 stopMirroring("stopped_by_user")
                 return START_NOT_STICKY
             }
+            ACTION_PAUSE -> {
+                wasStreamingBeforeDisconnect = false
+                pauseMirroring("paused_by_user")
+                return START_STICKY
+            }
+            ACTION_RESUME -> {
+                wasStreamingBeforeDisconnect = false
+                resumeMirroring("resumed_by_user")
+                return START_STICKY
+            }
             ACTION_KEYFRAME -> {
                 keyframeRequested = true
-                requestSyncFrameNow()
-                return START_NOT_STICKY
+                if (!streamPaused) requestSyncFrameNow()
+                return START_STICKY
             }
             ACTION_START -> {
                 val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
@@ -203,6 +223,8 @@ class ScreenMirrorService : Service() {
         )
 
         isRunning = true
+        isSessionAlive = true
+        streamPaused = false
         notifyLocalListeners(true)
         sendStatus(true, "active")
 
@@ -273,7 +295,7 @@ class ScreenMirrorService : Service() {
                         break
                     }
                     if (read <= 0) continue
-                    if (!audioEnabled || !ConnectSocketClient.isConnected) continue
+                    if (streamPaused || !audioEnabled || !ConnectSocketClient.isConnected) continue
                     if (ConnectSocketClient.queuedBytes() > AUDIO_MAX_QUEUE_BYTES) continue
 
                     val pkt = ByteBuffer.allocate(AUDIO_HEADER_SIZE + read).apply {
@@ -371,11 +393,13 @@ class ScreenMirrorService : Service() {
                 if (isConfig) {
                     cachedConfig = payload
                     Log.i(TAG, "Emitting H.264 CONFIG ${payload.size}B (${width}x${height})")
-                    sendVideoPacket(TYPE_CONFIG, width, height, currentFps, info.presentationTimeUs / 1000L, payload)
+                    if (!streamPaused) {
+                        sendVideoPacket(TYPE_CONFIG, width, height, currentFps, info.presentationTimeUs / 1000L, payload)
+                    }
                     continue
                 }
 
-                if (!ConnectSocketClient.isConnected) continue
+                if (streamPaused || !ConnectSocketClient.isConnected) continue
 
                 val queued = ConnectSocketClient.queuedBytes()
                 if (!isKey && (queued > MAX_QUEUE_BYTES || needsKeyframe)) {
@@ -482,10 +506,56 @@ class ScreenMirrorService : Service() {
         }
     }
 
+    private fun pauseMirroring(reason: String) {
+        if (!isSessionAlive || streamPaused) return
+        streamPaused = true
+        isRunning = false
+        // Detach VirtualDisplay surface so GPU/encoder stop burning power while preserving MediaProjection
+        try {
+            virtualDisplay?.surface = null
+        } catch (_: Exception) {
+        }
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(NOTIFICATION_ID, buildNotification("Standby — ready to resume instantly (no prompt)"))
+        notifyLocalListeners(false)
+        sendStatus(false, reason)
+        Log.i(TAG, "Screen mirror paused into Standby ($reason)")
+    }
+
+    private fun resumeMirroring(reason: String) {
+        if (!isSessionAlive) return
+        if (!streamPaused && isRunning) {
+            cachedConfig?.let {
+                sendVideoPacket(TYPE_CONFIG, captureWidth, captureHeight, currentFps, System.currentTimeMillis(), it)
+            }
+            requestSyncFrameNow()
+            sendStatus(true, "already_running")
+            return
+        }
+        streamPaused = false
+        isRunning = true
+        try {
+            inputSurface?.let { virtualDisplay?.surface = it }
+        } catch (_: Exception) {
+        }
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(NOTIFICATION_ID, buildNotification("Streaming HD H.264 screen to Mac"))
+        notifyLocalListeners(true)
+        sendStatus(true, reason)
+        cachedConfig?.let {
+            sendVideoPacket(TYPE_CONFIG, captureWidth, captureHeight, currentFps, System.currentTimeMillis(), it)
+        }
+        requestSyncFrameNow()
+        Log.i(TAG, "Screen mirror resumed instantly without prompt ($reason)")
+    }
+
     private fun stopMirroring(reason: String) {
-        if (!stopping.compareAndSet(false, true) && !isRunning) return
+        if (!stopping.compareAndSet(false, true) && !isSessionAlive && !isRunning) return
         releaseCaptureResources()
         isRunning = false
+        isSessionAlive = false
+        streamPaused = false
+        wasStreamingBeforeDisconnect = false
         notifyLocalListeners(false)
         sendStatus(false, reason)
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -593,8 +663,10 @@ class ScreenMirrorService : Service() {
 
     override fun onDestroy() {
         ConnectSocketClient.removeStatusListener(statusListener)
-        if (isRunning) {
+        if (isRunning || isSessionAlive) {
             isRunning = false
+            isSessionAlive = false
+            streamPaused = false
             notifyLocalListeners(false)
             sendStatus(false, "destroyed")
         }
@@ -609,6 +681,8 @@ class ScreenMirrorService : Service() {
         private const val CHANNEL_ID = "droidlink_screen_mirror"
         private const val NOTIFICATION_ID = 202
         private const val ACTION_START = "com.ganesh.connect.action.START_MIRROR"
+        private const val ACTION_PAUSE = "com.ganesh.connect.action.PAUSE_MIRROR"
+        private const val ACTION_RESUME = "com.ganesh.connect.action.RESUME_MIRROR"
         private const val ACTION_STOP = "com.ganesh.connect.action.STOP_MIRROR"
         private const val ACTION_KEYFRAME = "com.ganesh.connect.action.REQUEST_KEYFRAME"
         private const val EXTRA_RESULT_CODE = "result_code"
@@ -633,6 +707,10 @@ class ScreenMirrorService : Service() {
 
         @Volatile
         var isRunning: Boolean = false
+            private set
+
+        @Volatile
+        var isSessionAlive: Boolean = false
             private set
 
         @Volatile
@@ -671,8 +749,24 @@ class ScreenMirrorService : Service() {
             context.startService(intent)
         }
 
+        fun pause(context: Context) {
+            if (!isSessionAlive) return
+            val intent = Intent(context, ScreenMirrorService::class.java).apply {
+                action = ACTION_PAUSE
+            }
+            context.startService(intent)
+        }
+
+        fun resume(context: Context) {
+            if (!isSessionAlive) return
+            val intent = Intent(context, ScreenMirrorService::class.java).apply {
+                action = ACTION_RESUME
+            }
+            context.startService(intent)
+        }
+
         fun stop(context: Context) {
-            if (!isRunning) return
+            if (!isRunning && !isSessionAlive) return
             val intent = Intent(context, ScreenMirrorService::class.java).apply {
                 action = ACTION_STOP
             }

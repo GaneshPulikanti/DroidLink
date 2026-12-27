@@ -118,7 +118,7 @@ class ConnectForegroundService : Service() {
                 )
             }
             "start_screen_share" -> requestScreenShareFromMac()
-            "stop_screen_share" -> ScreenMirrorService.stop(this)
+            "stop_screen_share" -> ScreenMirrorService.pause(this)
             "request_keyframe" -> ScreenMirrorService.requestKeyframe(this)
             "screen_audio" -> {
                 ScreenMirrorService.audioEnabled = payload.get("enabled")?.asBoolean ?: true
@@ -369,15 +369,9 @@ class ConnectForegroundService : Service() {
     }
 
     private fun requestScreenShareFromMac() {
-        if (ScreenMirrorService.isRunning) {
-            ConnectSocketClient.send(
-                "screen_status",
-                mapOf(
-                    "active" to true,
-                    "touchEnabled" to RemoteControlAccessibilityService.isEnabled(this),
-                    "reason" to "already_running"
-                )
-            )
+        // Reuse already-approved MediaProjection session instantaneously with ZERO phone prompt!
+        if (ScreenMirrorService.isSessionAlive) {
+            ScreenMirrorService.resume(this)
             return
         }
         val promptIntent = ScreenCaptureRequestActivity.createIntent(this)
