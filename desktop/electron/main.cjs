@@ -334,10 +334,18 @@ app.whenReady().then(() => {
   });
 
   ipcMain.handle('connect:open-downloads', async () => {
-    const saveDir = path.join(app.getPath('downloads'), 'DroidLink');
-    fs.mkdirSync(saveDir, { recursive: true });
-    await shell.openPath(saveDir);
-    return { ok: true, path: saveDir };
+    try {
+      const saveDir = path.join(app.getPath('downloads'), 'DroidLink');
+      fs.mkdirSync(saveDir, { recursive: true });
+      const err = await shell.openPath(saveDir);
+      if (err) {
+        shell.showItemInFolder(saveDir);
+        return { ok: false, error: err, path: saveDir };
+      }
+      return { ok: true, path: saveDir };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
   });
 
   ipcMain.handle('connect:check-tools', () => {

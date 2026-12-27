@@ -298,6 +298,56 @@ class ConnectForegroundService : Service() {
                     )
                 }
             }
+            "files_list_req" -> {
+                val category = payload.get("category")?.asString ?: "storage"
+                val relPath = payload.get("path")?.asString.orEmpty()
+                Thread {
+                    val res = MediaAndFileHelper.listPhoneFiles(this, category = category, relativePath = relPath)
+                    ConnectSocketClient.send("files_list", res)
+                }.start()
+            }
+            "file_pull_req" -> {
+                val source = payload.get("source")?.asString ?: "storage"
+                val relPath = payload.get("path")?.asString.orEmpty()
+                val id = payload.get("id")?.asString.orEmpty()
+                val filePort = if (payload.has("port")) payload.get("port").asInt else 8767
+                val saved = PairingStore(this).load()
+                val host = ConnectSocketClient.connectedHost.ifBlank { saved?.host.orEmpty() }
+                val token = ConnectSocketClient.currentConfig()?.token ?: saved?.token.orEmpty()
+                if (host.isBlank() || token.isBlank()) return
+
+                transferPool.submit {
+                    val progressCb: (String, String, Long, Long, Boolean, String?) -> Unit =
+                        { transferId, name, transferred, total, done, err ->
+                            ConnectSocketClient.send(
+                                "file_progress",
+                                buildMap {
+                                    put("transferId", transferId)
+                                    put("name", name)
+                                    put("direction", "to_mac")
+                                    put("transferred", transferred)
+                                    put("total", total)
+                                    put("done", done)
+                                    if (err != null) put("error", err)
+                                }
+                            )
+                        }
+                    val (ok, msg) = if (source == "storage" && relPath.isNotBlank()) {
+                        MediaAndFileHelper.uploadStorageFileToMac(host, filePort, token, relPath, progressCb)
+                    } else {
+                        MediaAndFileHelper.uploadMediaItemToMac(this, host, filePort, token, source, id, progressCb)
+                    }
+                    ConnectSocketClient.send(
+                        "action_ack",
+                        mapOf(
+                            "action" to "file_pull",
+                            "success" to ok,
+                            "message" to if (ok) "Saved to Downloads/DroidLink/$msg" else null,
+                            "error" to if (ok) null else msg
+                        )
+                    )
+                }
+            }
         }
     }
 

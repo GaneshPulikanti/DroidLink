@@ -203,6 +203,7 @@ private fun ConnectFoxApp(
     var corePermsOk by remember { mutableStateOf(areCorePermissionsGranted(context)) }
     var notifAccessOk by remember { mutableStateOf(isNotifListenerEnabled(context)) }
     var batteryOk by remember { mutableStateOf(isBatteryUnrestricted(context)) }
+    var allFilesOk by remember { mutableStateOf(MediaAndFileHelper.hasAllFilesPermission(context)) }
     var touchControlOk by remember { mutableStateOf(RemoteControlAccessibilityService.isEnabled(context)) }
     var mirrorActive by remember { mutableStateOf(ScreenMirrorService.isRunning) }
 
@@ -255,6 +256,7 @@ private fun ConnectFoxApp(
                 corePermsOk = areCorePermissionsGranted(context)
                 notifAccessOk = isNotifListenerEnabled(context)
                 batteryOk = isBatteryUnrestricted(context)
+                allFilesOk = MediaAndFileHelper.hasAllFilesPermission(context)
                 touchControlOk = RemoteControlAccessibilityService.isEnabled(context)
                 mirrorActive = ScreenMirrorService.isRunning
                 connected = ConnectSocketClient.isConnected
@@ -301,6 +303,8 @@ private fun ConnectFoxApp(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 add(Manifest.permission.POST_NOTIFICATIONS)
                 add(Manifest.permission.READ_MEDIA_IMAGES)
+                add(Manifest.permission.READ_MEDIA_VIDEO)
+                add(Manifest.permission.READ_MEDIA_AUDIO)
             } else {
                 add(Manifest.permission.READ_EXTERNAL_STORAGE)
             }
@@ -632,6 +636,25 @@ private fun ConnectFoxApp(
                                 context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                             }
                         )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        ChecklistRow(
+                            label = "All Files Access (for Mac File Browser)",
+                            checked = allFilesOk,
+                            onClick = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                    try {
+                                        val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                                            data = Uri.parse("package:${context.packageName}")
+                                        }
+                                        context.startActivity(intent)
+                                    } catch (_: Exception) {
+                                        context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                                    }
+                                } else {
+                                    permLauncher.launch(permissionsToRequest)
+                                }
+                            }
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
@@ -771,6 +794,25 @@ private fun ConnectFoxApp(
                             label = "3. Allow Background Activity",
                             checked = batteryOk,
                             onClick = onIgnoreBattery
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        ChecklistRow(
+                            label = "4. Allow All Files Access (Downloads & Docs)",
+                            checked = allFilesOk,
+                            onClick = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                    try {
+                                        val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                                            data = Uri.parse("package:${context.packageName}")
+                                        }
+                                        context.startActivity(intent)
+                                    } catch (_: Exception) {
+                                        context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                                    }
+                                } else {
+                                    permLauncher.launch(permissionsToRequest)
+                                }
+                            }
                         )
                     }
 

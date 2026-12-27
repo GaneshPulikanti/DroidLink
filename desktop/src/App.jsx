@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Bell,
   BatteryCharging,
   Bluetooth,
@@ -9,6 +10,10 @@ import {
   Copy,
   Delete,
   Download,
+  File as FileIcon,
+  FileText,
+  Film,
+  Folder,
   FolderOpen,
   Image as ImageIcon,
   LayoutDashboard,
@@ -249,6 +254,17 @@ export default function App() {
   const [photosPermOk, setPhotosPermOk] = useState(true);
   const [photosLoading, setPhotosLoading] = useState(false);
   const [activePhoto, setActivePhoto] = useState(null); // { id, name, mimeType, thumb, data?, loading? }
+  const [selectedPhotoIds, setSelectedPhotoIds] = useState([]);
+  const [mediaSubTab, setMediaSubTab] = useState('photos'); // 'photos' | 'files'
+  const [filesCategory, setFilesCategory] = useState('storage'); // 'storage' | 'downloads' | 'videos' | 'audio'
+  const [filesPath, setFilesPath] = useState('');
+  const [filesParentPath, setFilesParentPath] = useState('');
+  const [filesEntries, setFilesEntries] = useState([]);
+  const [filesAllGranted, setFilesAllGranted] = useState(true);
+  const [filesPermNeeded, setFilesPermNeeded] = useState(false);
+  const [filesLoading, setFilesLoading] = useState(false);
+  const [filesError, setFilesError] = useState('');
+  const [selectedFileKeys, setSelectedFileKeys] = useState([]);
   const [transfers, setTransfers] = useState([]);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const dragCounterRef = useRef(0);
@@ -465,9 +481,21 @@ export default function App() {
             notify(payload.success ? payload.message || 'File sent to phone!' : `File failed: ${payload.error || 'error'}`);
           } else if (payload.action === 'photo_stream') {
             notify(payload.success ? payload.message || 'Photo saved to Downloads/DroidLink!' : `Photo failed: ${payload.error || 'error'}`);
+          } else if (payload.action === 'file_pull') {
+            notify(payload.success ? payload.message || 'File saved to Downloads/DroidLink!' : `File failed: ${payload.error || 'error'}`);
           } else if (!payload.success) {
             notify(`Action failed: ${payload.error || payload.action}`);
           }
+          break;
+        case 'files_list':
+          setFilesLoading(false);
+          setFilesAllGranted(payload.allFilesGranted !== false);
+          setFilesPermNeeded(Boolean(payload.permissionNeeded));
+          setFilesPath(payload.path || '');
+          setFilesParentPath(payload.parentPath || '');
+          setFilesEntries(Array.isArray(payload.entries) ? payload.entries : []);
+          setFilesError(payload.error || '');
+          setSelectedFileKeys([]);
           break;
         case 'file_progress':
           upsertTransfer(payload);
@@ -880,7 +908,87 @@ export default function App() {
   };
 
   const handleOpenDownloads = async () => {
-    await api?.openDownloads?.();
+    if (!api?.openDownloads) {
+      notify('Please restart the Mac app (npm run dev) to enable Open Folder & fast file transfers.');
+      return;
+    }
+    const res = await api.openDownloads();
+    if (!res?.ok) {
+      notify(res?.error || 'Could not open Downloads/DroidLink folder');
+    }
+  };
+
+  const handleLoadFiles = async (category = filesCategory, relPath = filesPath) => {
+    if (!connected) {
+      notify('Connect your phone first');
+      return;
+    }
+    setFilesCategory(category);
+    setFilesLoading(true);
+    setFilesError('');
+    const res = await api?.sendCommand('files_list_req', { category, path: relPath });
+    if (res && !res.ok) {
+      setFilesLoading(false);
+      notify(res.error);
+    }
+  };
+
+  const handleOpenFolderEntry = (entry) => {
+    if (!entry?.isDir) return;
+    handleLoadFiles('storage', entry.path);
+  };
+
+  const handlePullSingleFile = async (entry) => {
+    if (!connected || !entry || entry.isDir) return;
+    const res = await api?.sendCommand('file_pull_req', {
+      source: entry.source || filesCategory,
+      path: entry.path || '',
+      id: entry.id || '',
+      port: 8767,
+    });
+    notify(res?.ok ? `Downloading ${entry.name}...` : (res?.error || 'Could not download file'));
+  };
+
+  const togglePhotoSelected = (id, e) => {
+    e?.stopPropagation();
+    setSelectedPhotoIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const handleDownloadSelectedPhotos = async () => {
+    if (!connected || selectedPhotoIds.length === 0) return;
+    const ids = [...selectedPhotoIds];
+    setSelectedPhotoIds([]);
+    notify(`Streaming ${ids.length} photo(s) to Downloads/DroidLink...`);
+    for (const id of ids) {
+      await api?.sendCommand('photo_stream_req', { id, port: 8767 });
+    }
+  };
+
+  const toggleFileSelected = (key, e) => {
+    e?.stopPropagation();
+    setSelectedFileKeys((prev) =>
+      prev.includes(key) ? prev.filter((x) => x !== key) : [...prev, key]
+    );
+  };
+
+  const handleDownloadSelectedFiles = async () => {
+    if (!connected || selectedFileKeys.length === 0) return;
+    const chosen = filesEntries.filter(
+      (en) => !en.isDir && selectedFileKeys.includes(en.id || en.path || en.name)
+    );
+    setSelectedFileKeys([]);
+    if (!chosen.length) return;
+    notify(`Streaming ${chosen.length} file(s) to Downloads/DroidLink...`);
+    for (const en of chosen) {
+      await api?.sendCommand('file_pull_req', {
+        source: en.source || filesCategory,
+        path: en.path || '',
+        id: en.id || '',
+        port: 8767,
+      });
+    }
   };
 
   const handleStreamActivePhoto = async () => {
@@ -942,10 +1050,13 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (tab === 'photos' && connected && photos.length === 0 && !photosLoading) {
+    if (tab === 'photos' && connected && mediaSubTab === 'photos' && photos.length === 0 && !photosLoading) {
       handleLoadPhotos(0);
     }
-  }, [tab, connected]);
+    if (tab === 'photos' && connected && mediaSubTab === 'files' && filesEntries.length === 0 && !filesLoading) {
+      handleLoadFiles(filesCategory, filesPath);
+    }
+  }, [tab, connected, mediaSubTab]);
 
   const handleToggleFindPhone = async () => {
     if (!connected) {
@@ -1628,23 +1739,23 @@ export default function App() {
               </div>
             )}
 
-            <div className="card" style={{ marginBottom: 16 }}>
+            <div className="card" style={{ marginBottom: 14 }}>
               <div className="device-row" style={{ flexWrap: 'wrap', gap: 10 }}>
                 <div>
-                  <h3 style={{ fontSize: 15 }}>Phone Photos &amp; High-Speed File Transfer</h3>
+                  <h3 style={{ fontSize: 15 }}>Phone Photos &amp; Files</h3>
                   <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
                     {connected
-                      ? `${photosTotal > 0 ? `${photosTotal} photos on phone · ` : ''}Drag & drop multiple files here · No size limit · Works with screen OFF`
-                      : 'Connect your phone to browse photos or stream large files'}
+                      ? 'Drag & drop files here to send · Multi-select to download · Works with screen OFF'
+                      : 'Connect your phone to browse photos, folders, or stream large files'}
                   </div>
                 </div>
                 <div className="row-sm" style={{ flexWrap: 'wrap' }}>
                   <button
                     className="btn btn-sm"
-                    onClick={() => handleLoadPhotos(0)}
-                    disabled={!connected || photosLoading}
+                    onClick={() => (mediaSubTab === 'photos' ? handleLoadPhotos(0) : handleLoadFiles(filesCategory, filesPath))}
+                    disabled={!connected || (mediaSubTab === 'photos' ? photosLoading : filesLoading)}
                   >
-                    <RefreshCw size={13} /> {photosLoading ? 'Loading...' : 'Refresh'}
+                    <RefreshCw size={13} /> Refresh
                   </button>
                   <button
                     className="btn btn-sm"
@@ -1668,6 +1779,60 @@ export default function App() {
                     <Upload size={13} /> Send Files to Phone
                   </button>
                 </div>
+              </div>
+
+              <div className="row-sm" style={{ marginTop: 12, flexWrap: 'wrap', justifyContent: 'space-between' }}>
+                <div className="row-sm">
+                  <button
+                    className={`btn btn-sm ${mediaSubTab === 'photos' ? 'btn-primary' : ''}`}
+                    onClick={() => setMediaSubTab('photos')}
+                  >
+                    <ImageIcon size={13} /> Photos {photosTotal > 0 ? `(${photosTotal})` : ''}
+                  </button>
+                  <button
+                    className={`btn btn-sm ${mediaSubTab === 'files' ? 'btn-primary' : ''}`}
+                    onClick={() => setMediaSubTab('files')}
+                  >
+                    <Folder size={13} /> Phone Files
+                  </button>
+                </div>
+
+                {mediaSubTab === 'photos' && photos.length > 0 && (
+                  <div className="row-sm">
+                    <button
+                      className="btn btn-sm"
+                      onClick={() =>
+                        setSelectedPhotoIds(
+                          selectedPhotoIds.length === photos.length ? [] : photos.map((p) => p.id)
+                        )
+                      }
+                    >
+                      {selectedPhotoIds.length === photos.length ? 'Clear Selection' : `Select All (${photos.length})`}
+                    </button>
+                    {selectedPhotoIds.length > 0 && (
+                      <button
+                        className="btn btn-primary btn-sm"
+                        onClick={handleDownloadSelectedPhotos}
+                      >
+                        <Download size={13} /> Download Selected ({selectedPhotoIds.length})
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {mediaSubTab === 'files' && selectedFileKeys.length > 0 && (
+                  <div className="row-sm">
+                    <button className="btn btn-sm" onClick={() => setSelectedFileKeys([])}>
+                      Clear
+                    </button>
+                    <button
+                      className="btn btn-primary btn-sm"
+                      onClick={handleDownloadSelectedFiles}
+                    >
+                      <Download size={13} /> Download Selected ({selectedFileKeys.length})
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1725,63 +1890,224 @@ export default function App() {
               </div>
             )}
 
-            {!photosPermOk ? (
-              <div className="empty-state" style={{ height: 'auto', padding: 48 }}>
-                <ImageIcon size={32} />
-                <h3>Photos Permission Needed</h3>
-                <p style={{ fontSize: 13, maxWidth: 360 }}>
-                  Open <strong>DroidLink</strong> on your phone and tap <strong>SMS, Call &amp; Camera</strong> inside <strong>SETUP</strong> to allow reading photos.
-                </p>
-                <button className="btn btn-primary btn-sm" onClick={() => handleLoadPhotos(0)}>
-                  Retry
-                </button>
-              </div>
-            ) : photos.length === 0 ? (
-              <div className="empty-state" style={{ height: 'auto', padding: 48 }}>
-                <ImageIcon size={32} />
-                <h3>{photosLoading ? 'Loading photos from phone...' : 'No photos loaded yet'}</h3>
-                <p style={{ fontSize: 13 }}>
-                  {connected ? 'Click Refresh to pull recent photos from your phone.' : 'Connect your phone over Wi-Fi or Tailscale first.'}
-                </p>
-              </div>
-            ) : (
-              <>
-                <div className="photo-grid">
-                  {photos.map((p) => (
-                    <button
-                      key={p.id}
-                      className="photo-tile"
-                      onClick={() => handleOpenPhoto(p)}
-                      title={p.name}
-                    >
-                      {p.thumb ? (
-                        <img
-                          src={`data:image/jpeg;base64,${p.thumb}`}
-                          alt={p.name}
-                          className="photo-thumb"
-                          loading="lazy"
-                        />
-                      ) : (
-                        <div className="photo-thumb-fallback">
-                          <ImageIcon size={22} />
-                        </div>
-                      )}
-                      <span className="photo-caption">{p.name}</span>
-                    </button>
-                  ))}
+            {mediaSubTab === 'photos' ? (
+              !photosPermOk ? (
+                <div className="empty-state" style={{ height: 'auto', padding: 48 }}>
+                  <ImageIcon size={32} />
+                  <h3>Photos Permission Needed</h3>
+                  <p style={{ fontSize: 13, maxWidth: 360 }}>
+                    Open <strong>DroidLink</strong> on your phone and tap <strong>SMS, Call &amp; Camera</strong> inside <strong>SETUP</strong> to allow reading photos.
+                  </p>
+                  <button className="btn btn-primary btn-sm" onClick={() => handleLoadPhotos(0)}>
+                    Retry
+                  </button>
                 </div>
-                {photosHasMore && (
-                  <div style={{ display: 'flex', justifyContent: 'center', marginTop: 18 }}>
+              ) : photos.length === 0 ? (
+                <div className="empty-state" style={{ height: 'auto', padding: 48 }}>
+                  <ImageIcon size={32} />
+                  <h3>{photosLoading ? 'Loading photos from phone...' : 'No photos loaded yet'}</h3>
+                  <p style={{ fontSize: 13 }}>
+                    {connected ? 'Click Refresh to pull recent photos from your phone.' : 'Connect your phone over Wi-Fi or Tailscale first.'}
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="photo-grid">
+                    {photos.map((p) => {
+                      const isSel = selectedPhotoIds.includes(p.id);
+                      return (
+                        <div
+                          key={p.id}
+                          className={`photo-tile ${isSel ? 'selected' : ''}`}
+                          onClick={(e) => (selectedPhotoIds.length > 0 ? togglePhotoSelected(p.id, e) : handleOpenPhoto(p))}
+                          title={p.name}
+                          role="button"
+                          tabIndex={0}
+                        >
+                          <button
+                            type="button"
+                            className={`photo-check ${isSel ? 'checked' : ''}`}
+                            onClick={(e) => togglePhotoSelected(p.id, e)}
+                            title={isSel ? 'Unselect' : 'Select for batch download'}
+                          >
+                            {isSel && <Check size={12} strokeWidth={3} />}
+                          </button>
+                          {p.thumb ? (
+                            <img
+                              src={`data:image/jpeg;base64,${p.thumb}`}
+                              alt={p.name}
+                              className="photo-thumb"
+                              loading="lazy"
+                            />
+                          ) : (
+                            <div className="photo-thumb-fallback">
+                              <ImageIcon size={22} />
+                            </div>
+                          )}
+                          <span className="photo-caption">{p.name}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {photosHasMore && (
+                    <div style={{ display: 'flex', justifyContent: 'center', marginTop: 18 }}>
+                      <button
+                        className="btn"
+                        onClick={() => handleLoadPhotos(photos.length)}
+                        disabled={photosLoading}
+                      >
+                        {photosLoading ? 'Loading more...' : `Load More (${photosTotal - photos.length} remaining)`}
+                      </button>
+                    </div>
+                  )}
+                </>
+              )
+            ) : (
+              <div className="card stack-sm">
+                <div className="row-sm" style={{ flexWrap: 'wrap', gap: 6 }}>
+                  {[
+                    { id: 'storage', label: 'All Storage', path: '' },
+                    { id: 'downloads', label: 'Downloads', path: 'Download' },
+                    { id: 'documents', label: 'Documents', path: 'Documents' },
+                    { id: 'videos', label: 'Videos', path: '' },
+                    { id: 'audio', label: 'Audio', path: '' },
+                  ].map((c) => {
+                    const isCatActive =
+                      c.id === 'documents'
+                        ? filesCategory === 'storage' && filesPath.startsWith('Documents')
+                        : c.id === 'downloads'
+                          ? filesCategory === 'downloads' || (filesCategory === 'storage' && filesPath.startsWith('Download'))
+                          : filesCategory === c.id && !(c.id === 'storage' && (filesPath.startsWith('Documents') || filesPath.startsWith('Download')));
+                    return (
+                      <button
+                        key={c.id}
+                        className={`btn btn-sm ${isCatActive ? 'btn-primary' : ''}`}
+                        onClick={() => {
+                          if (c.id === 'documents') handleLoadFiles('storage', 'Documents');
+                          else if (c.id === 'downloads') handleLoadFiles(filesAllGranted ? 'storage' : 'downloads', filesAllGranted ? 'Download' : '');
+                          else handleLoadFiles(c.id, '');
+                        }}
+                      >
+                        {c.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {filesCategory === 'storage' && (
+                  <div className="row-sm" style={{ gap: 8, padding: '6px 10px', borderRadius: 10, background: 'rgba(246, 239, 233, 0.7)' }}>
                     <button
-                      className="btn"
-                      onClick={() => handleLoadPhotos(photos.length)}
-                      disabled={photosLoading}
+                      className="btn btn-sm"
+                      disabled={!filesPath || !connected}
+                      onClick={() => handleLoadFiles('storage', filesParentPath)}
                     >
-                      {photosLoading ? 'Loading more...' : `Load More (${photosTotal - photos.length} remaining)`}
+                      <ArrowLeft size={13} /> Up
                     </button>
+                    <span className="mono" style={{ fontSize: 12, color: 'var(--text-muted)', wordBreak: 'break-all' }}>
+                      /Phone/{filesPath}
+                    </span>
                   </div>
                 )}
-              </>
+
+                {!filesAllGranted && (filesCategory === 'storage' || filesCategory === 'downloads') && (
+                  <div className="note-box">
+                    To browse <strong>all folders, PDFs, ZIPs, APKs &amp; WhatsApp files</strong> directly from your Mac, open <strong>DroidLink</strong> on your phone → <strong>Setup</strong> → tap <strong>Allow All Files Access</strong>.
+                    Meanwhile, <strong>Videos</strong>, <strong>Audio</strong>, and files you send from your phone already work right away!
+                  </div>
+                )}
+
+                {filesPermNeeded && (
+                  <div className="note-box">
+                    Tap <strong>SMS, Call &amp; Camera</strong> in <strong>DroidLink</strong> on your phone to allow reading {filesCategory}.
+                  </div>
+                )}
+
+                {filesError && <div style={{ color: '#b91c1c', fontSize: 12.5 }}>{filesError}</div>}
+
+                {filesLoading ? (
+                  <div style={{ padding: 28, textAlign: 'center', color: 'var(--text-muted)', fontSize: 13 }}>
+                    Loading files from phone...
+                  </div>
+                ) : filesEntries.length === 0 ? (
+                  <div style={{ padding: 28, textAlign: 'center', color: 'var(--text-muted)', fontSize: 13 }}>
+                    {connected ? 'No files in this folder yet.' : 'Connect your phone to browse files.'}
+                  </div>
+                ) : (
+                  <div className="file-list">
+                    {filesEntries.map((en) => {
+                      const key = en.id || en.path || en.name;
+                      const isSel = selectedFileKeys.includes(key);
+                      const mime = en.mimeType || '';
+                      const Icon = en.isDir
+                        ? Folder
+                        : mime.startsWith('video/')
+                          ? Film
+                          : mime.startsWith('audio/')
+                            ? Music
+                            : mime.startsWith('image/')
+                              ? ImageIcon
+                              : mime.includes('pdf') || mime.startsWith('text/')
+                                ? FileText
+                                : FileIcon;
+                      return (
+                        <div
+                          key={key}
+                          className={`file-row ${isSel ? 'selected' : ''}`}
+                          onClick={() => (en.isDir ? handleOpenFolderEntry(en) : toggleFileSelected(key))}
+                        >
+                          <div className="row-sm" style={{ minWidth: 0, flex: 1 }}>
+                            {!en.isDir ? (
+                              <button
+                                type="button"
+                                className={`file-check ${isSel ? 'checked' : ''}`}
+                                onClick={(e) => toggleFileSelected(key, e)}
+                              >
+                                {isSel && <Check size={11} strokeWidth={3} />}
+                              </button>
+                            ) : (
+                              <span style={{ width: 20, flexShrink: 0 }} />
+                            )}
+                            <span className={`file-icon-box ${en.isDir ? 'dir' : ''}`}>
+                              <Icon size={15} />
+                            </span>
+                            <div style={{ minWidth: 0 }}>
+                              <div className="dash-preview" style={{ fontWeight: 600, fontSize: 13, color: 'var(--text)' }}>
+                                {en.name}
+                              </div>
+                              <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                                {en.isDir
+                                  ? `${en.itemCount || 0} item(s)`
+                                  : `${formatBytes(en.size)}${en.modified ? ` · ${new Date(en.modified).toLocaleDateString()}` : ''}`}
+                              </div>
+                            </div>
+                          </div>
+                          {en.isDir ? (
+                            <button
+                              className="btn btn-sm"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleOpenFolderEntry(en);
+                              }}
+                            >
+                              Open
+                            </button>
+                          ) : (
+                            <button
+                              className="btn btn-sm btn-primary"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handlePullSingleFile(en);
+                              }}
+                            >
+                              <Download size={12} /> Download
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             )}
           </div>
         )}

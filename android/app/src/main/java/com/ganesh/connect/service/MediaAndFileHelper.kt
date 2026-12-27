@@ -16,10 +16,12 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Base64
 import android.util.Size
+import android.webkit.MimeTypeMap
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -44,6 +46,212 @@ object MediaAndFileHelper {
             Manifest.permission.READ_EXTERNAL_STORAGE
         }
         return ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun hasAllFilesPermission(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_EXTERNAL_STORAGE
+            ) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    private fun hasMediaPermission(context: Context, category: String): Boolean {
+        if (hasAllFilesPermission(context)) return true
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            when (category) {
+                "videos" -> ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
+                "audio" -> ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
+                else -> true // Downloads owned by DroidLink don't require extra permission
+            }
+        } else {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    private fun guessMimeType(fileName: String): String {
+        val ext = fileName.substringAfterLast('.', "").lowercase()
+        return if (ext.isNotBlank()) {
+            MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
+        } else {
+            "application/octet-stream"
+        }
+    }
+
+    /**
+     * Lists folders and files on internal phone storage (when All Files Access is granted),
+     * or falls back to MediaStore categories (videos / audio / downloads).
+     */
+    fun listPhoneFiles(
+        context: Context,
+        category: String = "storage",
+        relativePath: String = "",
+        limit: Int = 120
+    ): Map<String, Any> {
+        val allFilesOk = hasAllFilesPermission(context)
+
+        if (category == "videos" || category == "audio" || (category == "downloads" && !allFilesOk)) {
+            return listMediaCategory(context, category, allFilesOk, limit)
+        }
+
+        if (!allFilesOk) {
+            val shortcuts = listOf("Download", "Documents", "DCIM", "Pictures", "Movies", "Music")
+            return mapOf(
+                "allFilesGranted" to false,
+                "category" to category,
+                "path" to "",
+                "parentPath" to "",
+                "shortcuts" to shortcuts,
+                "entries" to emptyList<Map<String, Any>>()
+            )
+        }
+
+        return try {
+            val root = Environment.getExternalStorageDirectory().canonicalFile
+            val cleanRel = relativePath.trim().trimStart('/').replace("..", "")
+            val target = if (cleanRel.isBlank()) root else File(root, cleanRel).canonicalFile
+            if (!target.path.startsWith(root.path)) {
+                return mapOf(
+                    "allFilesGranted" to true,
+                    "category" to "storage",
+                    "path" to "",
+                    "parentPath" to "",
+                    "entries" to emptyList<Map<String, Any>>(),
+                    "error" to "Invalid folder path"
+                )
+            }
+
+            val effectiveCat = if (category == "downloads" && cleanRel.isBlank()) "storage" else category
+            val browseDir = if (category == "downloads" && cleanRel.isBlank()) {
+                File(root, "Download").takeIf { it.exists() && it.isDirectory } ?: root
+            } else {
+                target
+            }
+
+            val actualRel = if (browseDir.path == root.path) {
+                ""
+            } else {
+                browseDir.path.removePrefix(root.path).trimStart('/')
+            }
+            val parentRel = if (actualRel.contains('/')) actualRel.substringBeforeLast('/') else ""
+
+            val rawChildren = browseDir.listFiles()?.toList().orEmpty()
+                .filter { !it.name.startsWith(".") }
+            val sorted = rawChildren.sortedWith(
+                compareByDescending<File> { it.isDirectory }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
+            )
+
+            val entries = sorted.take(250).map { f ->
+                val rel = f.canonicalFile.path.removePrefix(root.path).trimStart('/')
+                mapOf(
+                    "id" to rel,
+                    "name" to f.name,
+                    "path" to rel,
+                    "isDir" to f.isDirectory,
+                    "size" to if (f.isFile) f.length() else 0L,
+                    "modified" to f.lastModified(),
+                    "mimeType" to if (f.isDirectory) "inode/directory" else guessMimeType(f.name),
+                    "itemCount" to if (f.isDirectory) (f.list()?.size ?: 0) else 0,
+                    "source" to "storage"
+                )
+            }
+
+            mapOf(
+                "allFilesGranted" to true,
+                "category" to effectiveCat,
+                "path" to actualRel,
+                "parentPath" to parentRel,
+                "hasParent" to actualRel.isNotBlank(),
+                "entries" to entries
+            )
+        } catch (e: Exception) {
+            mapOf(
+                "allFilesGranted" to allFilesOk,
+                "category" to category,
+                "path" to relativePath,
+                "parentPath" to "",
+                "entries" to emptyList<Map<String, Any>>(),
+                "error" to (e.message ?: "Could not read folder")
+            )
+        }
+    }
+
+    private fun listMediaCategory(
+        context: Context,
+        category: String,
+        allFilesOk: Boolean,
+        limit: Int
+    ): Map<String, Any> {
+        if (!hasMediaPermission(context, category)) {
+            return mapOf(
+                "allFilesGranted" to allFilesOk,
+                "permissionNeeded" to true,
+                "category" to category,
+                "path" to "",
+                "entries" to emptyList<Map<String, Any>>()
+            )
+        }
+
+        val collectionUri = when (category) {
+            "videos" -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            "audio" -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            else -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            } else {
+                MediaStore.Files.getContentUri("external")
+            }
+        }
+
+        val entries = mutableListOf<Map<String, Any>>()
+        val projection = arrayOf(
+            MediaStore.MediaColumns._ID,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.SIZE,
+            MediaStore.MediaColumns.DATE_MODIFIED,
+            MediaStore.MediaColumns.MIME_TYPE
+        )
+        try {
+            context.contentResolver.query(
+                collectionUri,
+                projection,
+                null,
+                null,
+                "${MediaStore.MediaColumns.DATE_MODIFIED} DESC"
+            )?.use { c ->
+                while (c.moveToNext() && entries.size < limit) {
+                    val id = c.getLong(0)
+                    val name = c.getString(1) ?: continue
+                    val size = c.getLong(2)
+                    val modified = c.getLong(3) * 1000L
+                    val mime = c.getString(4) ?: guessMimeType(name)
+                    entries.add(
+                        mapOf(
+                            "id" to id.toString(),
+                            "name" to name,
+                            "path" to "",
+                            "isDir" to false,
+                            "size" to size,
+                            "modified" to modified,
+                            "mimeType" to mime,
+                            "source" to category
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        return mapOf(
+            "allFilesGranted" to allFilesOk,
+            "category" to category,
+            "path" to "",
+            "hasParent" to false,
+            "entries" to entries
+        )
     }
 
     fun listRecentPhotos(context: Context, limit: Int = 24, offset: Int = 0): Map<String, Any> {
@@ -507,6 +715,104 @@ object MediaAndFileHelper {
         val id = idStr.toLongOrNull() ?: return false to "Invalid photo ID"
         val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
         return uploadUriToMac(context, host, port, token, uri, null, onProgress)
+    }
+
+    fun uploadMediaItemToMac(
+        context: Context,
+        host: String,
+        port: Int,
+        token: String,
+        source: String,
+        idStr: String,
+        onProgress: ((transferId: String, name: String, transferred: Long, total: Long, done: Boolean, error: String?) -> Unit)? = null
+    ): Pair<Boolean, String> {
+        val id = idStr.toLongOrNull() ?: return false to "Invalid file ID"
+        val baseUri = when (source) {
+            "videos" -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            "audio" -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            "downloads" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            } else {
+                MediaStore.Files.getContentUri("external")
+            }
+            else -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        }
+        return uploadUriToMac(context, host, port, token, ContentUris.withAppendedId(baseUri, id), null, onProgress)
+    }
+
+    /**
+     * Streams a real file path relative to internal storage directly to Mac over HTTP port 8767.
+     */
+    fun uploadStorageFileToMac(
+        host: String,
+        port: Int,
+        token: String,
+        relativePath: String,
+        onProgress: ((transferId: String, name: String, transferred: Long, total: Long, done: Boolean, error: String?) -> Unit)? = null
+    ): Pair<Boolean, String> {
+        val root = Environment.getExternalStorageDirectory().canonicalFile
+        val cleanRel = relativePath.trim().trimStart('/').replace("..", "")
+        val file = File(root, cleanRel).canonicalFile
+        if (!file.path.startsWith(root.path) || !file.exists() || !file.isFile) {
+            return false to "File not found or inaccessible"
+        }
+
+        val safeName = sanitizeName(file.name)
+        val size = file.length()
+        val mime = guessMimeType(safeName)
+        val transferId = UUID.randomUUID().toString()
+        var conn: HttpURLConnection? = null
+        var transferred = 0L
+
+        return try {
+            val encodedName = URLEncoder.encode(safeName, "UTF-8")
+            val url = URL("http://$host:$port/upload?name=$encodedName&id=$transferId&size=$size")
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "PUT"
+                doOutput = true
+                connectTimeout = 10_000
+                readTimeout = 60_000
+                setRequestProperty("X-DroidLink-Token", token)
+                setRequestProperty("Content-Type", mime)
+                setFixedLengthStreamingMode(size)
+            }
+
+            onProgress?.invoke(transferId, safeName, 0L, size, false, null)
+            var lastEmit = 0L
+            FileInputStream(file).use { src ->
+                conn.outputStream.use { dst ->
+                    val buffer = ByteArray(128 * 1024)
+                    while (true) {
+                        val read = src.read(buffer)
+                        if (read == -1) break
+                        dst.write(buffer, 0, read)
+                        transferred += read
+                        val now = System.currentTimeMillis()
+                        if (now - lastEmit > 160L) {
+                            lastEmit = now
+                            onProgress?.invoke(transferId, safeName, transferred, size, false, null)
+                        }
+                    }
+                    dst.flush()
+                }
+            }
+
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                val msg = "Upload HTTP $code"
+                onProgress?.invoke(transferId, safeName, transferred, size, true, msg)
+                return false to msg
+            }
+
+            onProgress?.invoke(transferId, safeName, transferred, size, true, null)
+            true to safeName
+        } catch (e: Exception) {
+            val msg = e.message ?: "Upload failed"
+            onProgress?.invoke(transferId, safeName, transferred, size, true, msg)
+            false to msg
+        } finally {
+            conn?.disconnect()
+        }
     }
 
     private fun formatSize(bytes: Long): String {

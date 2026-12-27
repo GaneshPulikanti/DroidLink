@@ -1563,3 +1563,103 @@ button, input, textarea {
 .transfer-fill.err {
   background: linear-gradient(90deg, #ef4444, #b91c1c);
 }
+
+/* Multi-select Photos & Phone File Browser */
+.photo-tile.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(236, 124, 56, 0.28), var(--shadow-md);
+}
+
+.photo-check {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 4;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.96);
+  background: rgba(46, 36, 56, 0.42);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.14s ease, background 0.14s ease, transform 0.12s ease;
+}
+
+.photo-tile:hover .photo-check,
+.photo-check.checked {
+  opacity: 1;
+}
+
+.photo-check.checked {
+  background: var(--accent);
+  border-color: #fff;
+  transform: scale(1.06);
+}
+
+.file-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.file-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  background: rgba(246, 239, 233, 0.72);
+  border: 1.5px solid rgba(86, 75, 104, 0.08);
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.file-row:hover {
+  background: #fff;
+  border-color: rgba(236, 124, 56, 0.25);
+}
+
+.file-row.selected {
+  background: rgba(255, 241, 228, 0.95);
+  border-color: var(--accent);
+}
+
+.file-check {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  border: 2px solid rgba(86, 75, 104, 0.32);
+  background: #fff;
+  color: #fff;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.file-check.checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.file-icon-box {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: rgba(203, 182, 248, 0.28);
+  color: var(--plum);
+  flex-shrink: 0;
+}
+
+.file-icon-box.dir {
+  background: var(--accent-soft);
+  color: var(--accent-dark);
+}
