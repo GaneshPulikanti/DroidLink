@@ -12,6 +12,8 @@ const { resolveSafeHomePath, listMacFolder, guessMime, createMacImagePreview, ge
 let mainWindow = null;
 let tray = null;
 let isQuitting = false;
+const DEFAULT_RELAY_URL = 'wss://droidlink-cznf.onrender.com';
+
 let wsServer = null;
 let fileServer = null;
 let relayClient = null;
@@ -41,11 +43,14 @@ function loadOrCreateConfig() {
   try {
     const raw = JSON.parse(fs.readFileSync(configPath, 'utf8'));
     if (raw.token && typeof raw.token === 'string') {
+      const hasCustomRelay = Boolean(raw.customRelaySet);
+      const loadedRelay = typeof raw.relayUrl === 'string' ? raw.relayUrl.trim() : '';
       return {
         token: raw.token,
         desktopName: raw.desktopName || os.hostname().replace(/\.local$/, ''),
         port: Number(raw.port) || DEFAULT_PORT,
-        relayUrl: typeof raw.relayUrl === 'string' ? raw.relayUrl.trim() : '',
+        relayUrl: hasCustomRelay ? loadedRelay : (loadedRelay || DEFAULT_RELAY_URL),
+        customRelaySet: hasCustomRelay,
         allowRemoteFiles: raw.allowRemoteFiles !== false,
         launchAtLogin: raw.launchAtLogin !== false,
         minimizeToTray: raw.minimizeToTray !== false,
@@ -60,7 +65,8 @@ function loadOrCreateConfig() {
     token: crypto.randomBytes(24).toString('hex'),
     desktopName: os.hostname().replace(/\.local$/, ''),
     port: DEFAULT_PORT,
-    relayUrl: '',
+    relayUrl: DEFAULT_RELAY_URL,
+    customRelaySet: false,
     allowRemoteFiles: true,
     launchAtLogin: true,
     minimizeToTray: true,
@@ -810,6 +816,7 @@ app.whenReady().then(() => {
       return { ok: false, error: 'Enter a valid relay URL (e.g. wss://droidlink-cznf.onrender.com)' };
     }
     config.relayUrl = clean;
+    config.customRelaySet = true;
     saveConfig(config);
     wsServer.setRelayUrl(clean);
     if (clean) {

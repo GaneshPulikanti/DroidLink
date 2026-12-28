@@ -236,7 +236,7 @@ export default function PairTab({
               </button>
             </form>
             <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.4 }}>
-              Optional link to stay connected on mobile data or any Wi-Fi. Same Wi-Fi always connects directly.
+              Pre-configured for anywhere access (mobile data or any Wi-Fi). Clear to stay strictly Wi-Fi-only, or paste your own relay URL to self-host.
             </div>
           </div>
 
