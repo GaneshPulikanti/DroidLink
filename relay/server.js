@@ -67,6 +67,16 @@ wss.on('connection', (socket, req) => {
       }
     }
     room.desktop = socket;
+    // Notify any already-waiting phones in this room so they re-auth immediately
+    for (const phoneWs of room.phones.values()) {
+      if (phoneWs.readyState === 1) {
+        try {
+          phoneWs.send(JSON.stringify({ relay: 'desktop_online' }));
+        } catch {
+          // ignore
+        }
+      }
+    }
   } else {
     const prev = room.phones.get(deviceId);
     if (prev && prev !== socket) {

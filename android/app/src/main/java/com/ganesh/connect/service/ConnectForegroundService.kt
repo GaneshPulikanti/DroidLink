@@ -908,7 +908,11 @@ class ConnectForegroundService : Service() {
     private fun startAutoLanReconnectLoop() {
         val runnable = object : Runnable {
             override fun run() {
-                if (!ConnectSocketClient.isActiveOrConnecting() && !discoveryRunning) {
+                val shouldProbeLan =
+                    !ConnectSocketClient.isConnected ||
+                        ConnectSocketClient.isUsingRelay() ||
+                        ConnectSocketClient.isStuckConnecting()
+                if (shouldProbeLan && !discoveryRunning) {
                     val store = PairingStore(this@ConnectForegroundService)
                     val saved = store.load()
                     if (saved != null) {
@@ -917,7 +921,7 @@ class ConnectForegroundService : Service() {
                             try {
                                 val found = LanDiscovery.discover(1000)
                                 val match = found.firstOrNull { it.name.equals(saved.name, ignoreCase = true) }
-                                if (match != null && !ConnectSocketClient.isActiveOrConnecting()) {
+                                if (match != null) {
                                     val updated = saved.copy(
                                         host = match.host,
                                         port = match.port,
@@ -927,7 +931,10 @@ class ConnectForegroundService : Service() {
                                             .distinct()
                                     )
                                     store.save(updated)
-                                    ConnectSocketClient.connect(updated)
+                                    // Always upgrade straight to direct Wi-Fi LAN if disconnected, stuck, or currently on Relay!
+                                    if (!ConnectSocketClient.isConnected || ConnectSocketClient.isUsingRelay() || ConnectSocketClient.isStuckConnecting()) {
+                                        ConnectSocketClient.connect(updated, force = true, preferRelay = false)
+                                    }
                                 }
                             } catch (_: Exception) {
                             } finally {
@@ -936,11 +943,11 @@ class ConnectForegroundService : Service() {
                         }.start()
                     }
                 }
-                handler.postDelayed(this, 15_000)
+                handler.postDelayed(this, 10_000)
             }
         }
         discoveryTicker = runnable
-        handler.postDelayed(runnable, 2_000)
+        handler.postDelayed(runnable, 1_500)
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {

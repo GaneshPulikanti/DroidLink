@@ -61,10 +61,13 @@ object ConnectSocketClient {
 
     private val handler = Handler(Looper.getMainLooper())
     private var reconnectRunnable: Runnable? = null
+    private var relayAuthRetryRunnable: Runnable? = null
     @Volatile
     private var webSocket: WebSocket? = null
     @Volatile
     private var socketSeq: Long = 0L
+    @Volatile
+    private var connectingStartedAt: Long = 0L
     private var activeConfig: PairingConfig? = null
     private var manualDisconnect = false
     @Volatile
@@ -501,6 +504,7 @@ object ConnectSocketClient {
         usingRelay = isRelay
         relayKey = if (isRelay) RelayCrypto.deriveKey(config.token) else null
         isConnecting = true
+        connectingStartedAt = System.currentTimeMillis()
         connectedHost = if (isRelay) config.host else targetHost
 
         val url = if (isRelay) {
@@ -524,21 +528,28 @@ object ConnectSocketClient {
         val socket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
                 if (mySeq != socketSeq) return
-                val authPayload = mapOf(
-                    "token" to config.token,
-                    "deviceId" to deviceId,
-                    "deviceName" to displayName(),
-                    "deviceModel" to Build.MODEL,
-                    "androidVersion" to Build.VERSION.RELEASE
-                )
-                val plain = Protocol.envelope("auth", authPayload)
-                val k = relayKey
-                ws.send(if (isRelay && k != null) RelayCrypto.encryptJson(k, plain) else plain)
+                sendAuth(ws, config, isRelay)
+                if (isRelay) {
+                    // Mac may be shut down or still booting when phone joins the Relay room.
+                    // Re-send encrypted auth every 5s so reconnect is instant the moment Mac comes online!
+                    startRelayAuthRetry(mySeq, ws, config)
+                }
             }
 
             override fun onMessage(ws: WebSocket, text: String) {
                 if (mySeq != socketSeq) return
                 try {
+                    if (isRelay) {
+                        // Instant nudge from relay when desktop comes online in this room
+                        try {
+                            val wrap = JsonParser.parseString(text).asJsonObject
+                            if (wrap.get("relay")?.asString == "desktop_online" && !isConnected) {
+                                sendAuth(ws, config, true)
+                                return
+                            }
+                        } catch (_: Exception) {
+                        }
+                    }
                     val k = relayKey
                     val rawJson = if (isRelay && k != null) {
                         RelayCrypto.decryptJson(k, text) ?: return
@@ -556,6 +567,7 @@ object ConnectSocketClient {
                     when (type) {
                         "auth_ok" -> {
                             isConnecting = false
+                            stopRelayAuthRetry()
                             cancelReconnect()
                             val dName = payload.get("desktopName")?.asString?.trim().orEmpty()
                             val finalName = dName.ifBlank { config.name }
@@ -568,6 +580,7 @@ object ConnectSocketClient {
                         "auth_error" -> {
                             isConnecting = false
                             manualDisconnect = true
+                            stopRelayAuthRetry()
                             cancelReconnect()
                             updateStatus(false, "Auth failed — re-scan QR or re-enter code")
                         }
@@ -585,6 +598,7 @@ object ConnectSocketClient {
                     return
                 }
                 isConnecting = false
+                stopRelayAuthRetry()
                 webSocket = null
                 Log.w(TAG, "Socket closed code=$code reason=$reason")
                 updateStatus(false, "Disconnected ($reason)")
@@ -599,6 +613,7 @@ object ConnectSocketClient {
                     return
                 }
                 isConnecting = false
+                stopRelayAuthRetry()
                 webSocket = null
                 Log.e(TAG, "Socket failure: ${t.message}", t)
                 updateStatus(false, "Retrying: ${t.message ?: "network error"}")
@@ -608,7 +623,47 @@ object ConnectSocketClient {
         webSocket = socket
     }
 
+    private fun sendAuth(ws: WebSocket, config: PairingConfig, isRelay: Boolean) {
+        val authPayload = mapOf(
+            "token" to config.token,
+            "deviceId" to deviceId,
+            "deviceName" to displayName(),
+            "deviceModel" to Build.MODEL,
+            "androidVersion" to Build.VERSION.RELEASE
+        )
+        val plain = Protocol.envelope("auth", authPayload)
+        val k = relayKey
+        try {
+            ws.send(if (isRelay && k != null) RelayCrypto.encryptJson(k, plain) else plain)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun startRelayAuthRetry(seq: Long, ws: WebSocket, config: PairingConfig) {
+        stopRelayAuthRetry()
+        val runnable = object : Runnable {
+            override fun run() {
+                if (manualDisconnect || isConnected || seq != socketSeq || webSocket !== ws) {
+                    return
+                }
+                sendAuth(ws, config, true)
+                handler.postDelayed(this, 5000L)
+            }
+        }
+        relayAuthRetryRunnable = runnable
+        handler.postDelayed(runnable, 5000L)
+    }
+
+    private fun stopRelayAuthRetry() {
+        relayAuthRetryRunnable?.let { handler.removeCallbacks(it) }
+        relayAuthRetryRunnable = null
+    }
+
+    fun isStuckConnecting(): Boolean =
+        isConnecting && !isConnected && (System.currentTimeMillis() - connectingStartedAt > 12_000L)
+
     private fun cancelReconnect() {
+        stopRelayAuthRetry()
         reconnectRunnable?.let { handler.removeCallbacks(it) }
         reconnectRunnable = null
     }
