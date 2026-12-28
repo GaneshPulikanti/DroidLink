@@ -33,3 +33,27 @@ export function isVideoEntry(en) {
   if (mime.startsWith('video/')) return true;
   return /\.(mp4|mov|m4v|webm|mkv|3gp)$/i.test(en.name || '');
 }
+
+const APP_LABELS = {
+  'com.google.android.googlequicksearchbox': 'Google',
+  'com.google.android.gm': 'Gmail',
+  'com.google.android.youtube': 'YouTube',
+  'com.google.android.apps.messaging': 'Messages',
+  'com.google.android.dialer': 'Phone',
+  'com.whatsapp': 'WhatsApp',
+  'com.instagram.android': 'Instagram',
+  'org.telegram.messenger': 'Telegram',
+  'com.spotify.music': 'Spotify',
+};
+
+export function formatAppName(appName, packageName) {
+  const raw = String(appName || packageName || 'App').trim();
+  const key = String(packageName || raw).trim().toLowerCase();
+  if (APP_LABELS[key]) return APP_LABELS[key];
+  if (raw.includes('.') && !raw.includes(' ')) {
+    if (APP_LABELS[raw.toLowerCase()]) return APP_LABELS[raw.toLowerCase()];
+    const last = raw.split('.').filter(Boolean).pop() || raw;
+    return last.charAt(0).toUpperCase() + last.slice(1);
+  }
+  return raw;
+}

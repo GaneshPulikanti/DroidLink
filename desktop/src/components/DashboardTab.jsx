@@ -14,7 +14,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import MusicPlayerCard from '../MusicPlayerCard.jsx';
-import { formatTime } from '../utils/formatters.js';
+import { formatAppName, formatTime } from '../utils/formatters.js';
 
 export default function DashboardTab({
   deviceStatus,
@@ -186,13 +186,14 @@ export default function DashboardTab({
               const isOpen = Boolean(expandedNotifs[n.key]);
               return (
                 <div key={n.key} className="dash-item">
-                  <div className="device-row">
-                    <span className="notif-app" style={{ margin: 0 }}>
-                      {n.appName || n.packageName} · {formatTime(n.time)}
+                  <div className="device-row" style={{ gap: 8, minWidth: 0 }}>
+                    <span className="notif-app" style={{ margin: 0, flex: 1 }} title={n.appName || n.packageName}>
+                      {formatAppName(n.appName, n.packageName)} · {formatTime(n.time)}
                     </span>
                     {canExpand && (
                       <button
                         className="icon-toggle-btn"
+                        style={{ flexShrink: 0 }}
                         title={isOpen ? 'Collapse' : 'Expand full notification'}
                         onClick={() => onToggleExpandNotif(n.key)}
                       >
@@ -200,7 +201,7 @@ export default function DashboardTab({
                       </button>
                     )}
                   </div>
-                  <div style={{ fontWeight: 600, fontSize: 13 }}>{n.title}</div>
+                  <div style={{ fontWeight: 600, fontSize: 13, overflowWrap: 'anywhere' }}>{n.title}</div>
                   <div className={isOpen ? 'notif-full-text' : 'dash-preview'}>
                     {isOpen ? full : (n.text || full)}
                   </div>

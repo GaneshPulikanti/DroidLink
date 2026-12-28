@@ -9,7 +9,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import MusicPlayerCard from '../MusicPlayerCard.jsx';
-import { formatTime } from '../utils/formatters.js';
+import { formatAppName, formatTime } from '../utils/formatters.js';
 
 export default function NotificationsTab({
   mediaState,
@@ -57,8 +57,8 @@ export default function NotificationsTab({
               <div key={n.key} className="notif-card" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <div className="notif-app">
-                      {n.appName || n.packageName}
+                    <div className="notif-app" title={n.appName || n.packageName}>
+                      {formatAppName(n.appName, n.packageName)}
                       {n.subText ? ` · ${n.subText}` : ''} · {formatTime(n.time)}
                     </div>
                     <div className="notif-title">{n.title}</div>
