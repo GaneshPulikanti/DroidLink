@@ -31,6 +31,7 @@ import ContactsTab, { ContactDetailsModal } from './components/ContactsTab.jsx';
 import CallsTab from './components/CallsTab.jsx';
 import ScreenControlTab from './components/ScreenControlTab.jsx';
 import PairTab from './components/PairTab.jsx';
+import SplashOverlay from './components/SplashOverlay.jsx';
 import { DEMO_CALLS, DEMO_MESSAGES, DEMO_NOTIFS, DEMO_SIMS } from './data/demoData.js';
 import { isVideoEntry } from './utils/formatters.js';
 
@@ -2096,6 +2097,7 @@ export default function App() {
       />
 
       {toast && <div className="toast">{toast}</div>}
+      <SplashOverlay />
     </div>
   );
 }
