@@ -3,9 +3,9 @@
 A local-first, zero-cloud Phone Link bridge connecting **macOS** and **Android**. Stay linked over direct Wi-Fi with zero internet used — or seamlessly across mobile data and different Wi-Fi networks via a built-in zero-knowledge **AES-256-GCM** encrypted relay.
 
 ## Downloads
-- **macOS (Apple Silicon — M1/M2/M3/M4):** [DroidLink-0.1.0-arm64.dmg](https://github.com/GaneshPulikanti/DroidLink/releases/download/v0.1.5/DroidLink-0.1.0-arm64.dmg)
-- **Android (8.0+):** [DroidLink-0.1.5.apk](https://github.com/GaneshPulikanti/DroidLink/releases/download/v0.1.5/DroidLink-0.1.5.apk)
-- **All Releases:** [GitHub Releases](https://github.com/GaneshPulikanti/DroidLink/releases/tag/v0.1.5)
+- **macOS (Apple Silicon — M1/M2/M3/M4):** [DroidLink-0.1.0-arm64.dmg](https://github.com/GaneshPulikanti/DroidLink/releases/download/v0.1.6/DroidLink-0.1.0-arm64.dmg)
+- **Android (8.0+):** [DroidLink-0.1.6.apk](https://github.com/GaneshPulikanti/DroidLink/releases/download/v0.1.6/DroidLink-0.1.6.apk)
+- **All Releases:** [GitHub Releases](https://github.com/GaneshPulikanti/DroidLink/releases/tag/v0.1.6)
 
 ## Key Features
 - **Instant Pairing:** Scan the QR code or enter a **6-digit Pair Code** (works on Wi-Fi or mobile data)
@@ -26,8 +26,8 @@ A local-first, zero-cloud Phone Link bridge connecting **macOS** and **Android**
 3. *(Optional)* Grant **Desktop / Documents** under **System Settings → Privacy & Security → Files and Folders** to browse Mac files from your phone.
 
 ### Android
-1. Install `DroidLink-0.1.5.apk`.
-   - *Note:* Because the APK requests SMS, Call Log, Notification Access, and Accessibility permissions for full features, Google Play Protect may block manual sideloads. Install via `adb install -r DroidLink-0.1.5.apk`, or briefly pause **Play Store → Play Protect → Scan apps with Play Protect**, install, then turn it back ON.
+1. Install `DroidLink-0.1.6.apk`.
+   - *Note:* Because the APK requests SMS, Call Log, Notification Access, and Accessibility permissions for full features, Google Play Protect may block manual sideloads. Install via `adb install -r DroidLink-0.1.6.apk`, or briefly pause **Play Store → Play Protect → Scan apps with Play Protect**, install, then turn it back ON.
 2. *(One-time on Android 13/14)* Tap the greyed-out Notification / Remote Touch toggle once → **App Info → ⋮ → Allow restricted settings**.
 3. Turn ON **Notification Access**, **Remote Touch Control** *(optional)*, **All Files Access** *(optional)*, and **Battery → Allow background activity**.
 4. Open DroidLink on Mac → **Pair Phone** → scan the QR code or enter the **6-digit Pair Code**.
