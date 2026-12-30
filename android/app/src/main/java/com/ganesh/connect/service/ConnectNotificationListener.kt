@@ -121,8 +121,11 @@ class ConnectNotificationListener : NotificationListenerService() {
 
         if (title.isBlank() && fullText.isBlank()) return
 
-        // Extract OTP codes from full email/notification content too (e.g. Gmail OTPs!)
-        val otpCode = Protocol.extractOtp("$title\n$fullText")
+        // Extract OTP from message body first so a numeric SMS sender shortcode (e.g. "56161176" / "92205")
+        // is never mistaken for the actual 2FA code inside the notification text!
+        val isNumericSender = title.replace(Regex("[+\\s()-]"), "").let { it.isNotEmpty() && it.all { ch -> ch.isDigit() } }
+        val otpCode = Protocol.extractOtp(fullText)
+            ?: if (!isNumericSender) Protocol.extractOtp("$title\n$fullText") else null
 
         val appName = try {
             val appInfo = packageManager.getApplicationInfo(sbn.packageName, 0)

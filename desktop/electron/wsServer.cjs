@@ -60,12 +60,41 @@ function safeTokenEqual(a, b) {
 }
 
 function extractOtpCode(body) {
-  if (typeof body !== 'string') return null;
-  if (!/(otp|code|verification|verify|pin|passcode|login)/i.test(body)) {
-    return null;
+  if (typeof body !== 'string' || !body.trim()) return null;
+  const kwPattern = '(?:otp|one[- ]time\\s*(?:password|passcode|code)|authentication\\s*code|security\\s*code|verification\\s*code|2fa\\s*code|auth\\s*code|passcode|code|verification|verify|pin|login|2fa|two[- ]factor)';
+  const kwRegex = new RegExp(kwPattern, 'i');
+  if (!kwRegex.test(body)) return null;
+
+  // 1) Google-style G-123456 code
+  const gMatch = body.match(/\bG-(\d{4,8})\b/i);
+  if (gMatch) return gMatch[1];
+
+  // 2) Code directly AFTER keyword (e.g. "Your GitHub authentication code is 482913")
+  const afterKw = new RegExp(`${kwPattern}\\s*(?:is|are|:|=|-|–|to|for)?\\s*(?:your|the|number|no\\.?|is|are|:|=|-|–)?\\s*(\\d{4,8})\\b`, 'i');
+  const afterMatch = body.match(afterKw);
+  if (afterMatch) return afterMatch[1];
+
+  // 3) Code directly BEFORE keyword (e.g. "482913 is your GitHub authentication code")
+  const beforeKw = new RegExp(`(?<!\\+)\\b(\\d{4,8})\\b\\s+(?:is\\s+(?:your|the)\\s+)?(?:[a-z]+\\s+){0,2}${kwPattern}`, 'i');
+  const beforeMatch = body.match(beforeKw);
+  if (beforeMatch) return beforeMatch[1];
+
+  // 4) Fallback: closest valid number to keyword (skip years, currency amounts, phone/date fragments)
+  const kwPositions = [...body.matchAll(new RegExp(kwPattern, 'gi'))].map((m) => m.index || 0);
+  const candidates = [];
+  for (const m of body.matchAll(/(?<![+\d/-])(\d{4,8})(?![\d/-])/g)) {
+    const v = m[1];
+    const num = Number(v);
+    if (v.length === 4 && num >= 2020 && num <= 2035) continue;
+    const before = body.slice(Math.max(0, (m.index || 0) - 6), m.index || 0);
+    if (/(rs\.?|inr|₹|\$|€|£)\s*$/i.test(before)) continue;
+    const dist = kwPositions.length
+      ? Math.min(...kwPositions.map((kp) => Math.abs((m.index || 0) - kp)))
+      : Number.MAX_SAFE_INTEGER;
+    candidates.push({ v, dist, lenRank: v.length === 6 ? 0 : 1 });
   }
-  const match = body.match(/\b(\d{4,8})\b/);
-  return match ? match[1] : null;
+  candidates.sort((a, b) => a.lenRank - b.lenRank || a.dist - b.dist);
+  return candidates[0]?.v || null;
 }
 
 function computeDeviceId(info, fallbackIp) {
@@ -533,9 +562,19 @@ class ConnectWSServer {
   }
 
   handleDeviceMessage(deviceId, msg) {
-    if (msg.type === 'sms_received' && msg.payload && !msg.payload.otpCode) {
+    if (msg.type === 'sms_received' && msg.payload) {
       const otp = extractOtpCode(msg.payload.body);
       if (otp) msg.payload.otpCode = otp;
+    }
+    if (msg.type === 'notification_posted' && msg.payload) {
+      const title = String(msg.payload.title || '');
+      const fullText = String(msg.payload.fullText || msg.payload.text || '');
+      const isNumSender = /^\d+$/.test(title.replace(/[+\s()-]/g, ''));
+      const otp = extractOtpCode(fullText) || (!isNumSender ? extractOtpCode(`${title}\n${fullText}`) : null);
+      if (otp) msg.payload.otpCode = otp;
+      else if (isNumSender && msg.payload.otpCode && msg.payload.otpCode === title.replace(/\D/g, '')) {
+        msg.payload.otpCode = '';
+      }
     }
     if (msg.type === 'device_status' && msg.payload) {
       const entry = this.clients.get(deviceId);
